@@ -200,6 +200,15 @@ body { zoom: 0.9; }
 .music-tip { font-size: 11px; color: #888; margin-top: 8px; line-height: 1.5; text-align: left; }
 #importMusicInput { display: none; }
 .bgm-import-btn { display: block; margin: 8px auto 4px; padding: 6px 14px; background: linear-gradient(135deg, #ffd700, #ffaa00); color: #1a0b2e; border: none; border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: bold; }
+
+/* 自定义音效面板行样式 */
+.sfx-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.1); }
+.sfx-row .sfx-label { width: 70px; font-size: 13px; color: #ddd; }
+.sfx-row .sfx-status { flex: 1; font-size: 12px; color: #888; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sfx-row .sfx-status.has-custom { color: #4a90e2; }
+.sfx-row button { padding: 4px 10px; font-size: 12px; border-radius: 6px; border: none; cursor: pointer; white-space: nowrap; }
+.sfx-row .sfx-upload { background: #4a90e2; color: #fff; }
+.sfx-row .sfx-restore { background: #666; color: #ddd; }
 </style>
 </head>
 <body>
@@ -279,6 +288,27 @@ body { zoom: 0.9; }
         <input type="file" id="importMusicInput" accept="audio/*">
     </div>
 
+    <!-- 自定义音效按钮 -->
+    <button class="bgm-import-btn" onclick="openSfxPanel()">🔊 自定义音效</button>
+
+    <!-- 自定义音效面板 -->
+    <div class="music-panel" id="sfxPanel">
+        <div class="music-content">
+            <div class="music-title">🔊 自定义中奖音效</div>
+            <div class="sfx-list" id="sfxList"></div>
+            <div class="music-tip">
+                · 支持 mp3 / wav / ogg 格式<br>
+                · 上传后该奖项的中奖音效替换为自定义音效<br>
+                · 音效存储在 localStorage,刷新后保留<br>
+                · 点击"恢复默认"清除自定义音效
+            </div>
+            <div class="music-actions">
+                <button class="close" onclick="document.getElementById('sfxPanel').classList.remove('show')">关闭</button>
+            </div>
+        </div>
+        <input type="file" id="sfxInput" accept="audio/*" style="display:none">
+    </div>
+
     <!-- 免责声明 -->
     <div class="disclaimer">
         <div class="disc-title">【免责声明】</div>
@@ -290,6 +320,7 @@ body { zoom: 0.9; }
             <p>建议18岁以上玩家体验（开发者测试行为不在此限），未成年人请在家长陪同下了解其警示意义</p>
         </div>
     </div>
+    <div style="text-align:center;margin-top:6px;font-size:12px;color:#aaa;">B站BOT战神</div>
 </div>
 
 <!-- 贷款面板 -->
@@ -731,6 +762,94 @@ const BGM = {
             if (p && p.catch) p.catch(()=>{});
         } catch(e) {}
     }
+};
+
+/**
+ * SFXFX - 自定义中奖音效管理器
+ *
+ * 允许玩家为4个奖项(一等奖/二等奖/三等奖/安慰奖)各上传一个音效文件。
+ * 音效以 base64 存入 localStorage(刷新后保留),播放时从缓存取。
+ * 没有自定义音效时回退到 AudioFX 默认音效。
+ *
+ * 和 BGM(背景音乐)独立,音效是短促的中奖提示音。
+ */
+const SFXFX = {
+    cache: {},             // {first: HTMLAudioElement, second: ...}
+    KEYS: ['first', 'second', 'third', 'consolation'],
+    STORAGE_PREFIX: 'scratch_sfx_',
+    VOL: 0.3,              // 音量 30%
+
+    /** 页面加载时从 localStorage 恢复已存的音效 */
+    init() {
+        this.KEYS.forEach(key => {
+            const data = Storage.get(this.STORAGE_PREFIX + key, null);
+            if (data) {
+                try {
+                    const audio = new Audio(data);
+                    audio.volume = this.VOL;
+                    this.cache[key] = audio;
+                } catch(e) {}
+            }
+        });
+    },
+
+    /**
+     * 从用户选择的 File 加载音效(base64 存入 localStorage,持久化)
+     * @param {string} key - 奖项 key('first'/'second'/'third'/'consolation')
+     * @param {File} file - 用户选的音频文件
+     * @param {function} [cb] - 回调,接收 true/false
+     */
+    loadFromFile(key, file, cb) {
+        if (!file || !this.KEYS.includes(key)) { if (cb) cb(false); return; }
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            try {
+                const base64 = e.target.result;
+                Storage.set(this.STORAGE_PREFIX + key, base64);
+                Storage.set(this.STORAGE_PREFIX + key + '_name', file.name);
+                const audio = new Audio(base64);
+                audio.volume = this.VOL;
+                this.cache[key] = audio;
+                if (cb) cb(true);
+            } catch(err) {
+                if (cb) cb(false);
+            }
+        };
+        reader.onerror = () => { if (cb) cb(false); };
+        reader.readAsDataURL(file);
+    },
+
+    /**
+     * 清除某奖项的自定义音效
+     * @param {string} key - 奖项 key
+     */
+    clear(key) {
+        delete this.cache[key];
+        Storage.set(this.STORAGE_PREFIX + key, null);
+        Storage.set(this.STORAGE_PREFIX + key + '_name', '');
+    },
+
+    /**
+     * 播放某奖项的自定义音效
+     * @param {string} key - 奖项 key
+     * @returns {boolean} true=播放了自定义音效,false=无自定义(调用方回退到 AudioFX)
+     */
+    play(key) {
+        if (!this.cache[key]) return false;
+        try {
+            this.cache[key].pause();
+            this.cache[key].currentTime = 0;
+            const p = this.cache[key].play();
+            if (p && p.catch) p.catch(()=>{});
+            return true;
+        } catch(e) { return false; }
+    },
+
+    /** 某奖项是否有自定义音效 */
+    has(key) { return !!this.cache[key]; },
+
+    /** 获取某奖项的文件名(从 localStorage 读,不存文件名就返回空) */
+    getName(key) { return Storage.get(this.STORAGE_PREFIX + key + '_name', ''); }
 };
 
 // ============================================
@@ -1861,24 +1980,25 @@ function triggerPrizeFX(prize, groupIdx) {
     }
     // 只显示奖项特效,不在此加分(加分在玩家点击确认正确格时进行)
     if (prize === 'first') {  // 一等奖:最豪华
-        AudioFX.playBig(); AudioFX.playFirework();
+        if (!SFXFX.play('first')) AudioFX.playBig();  // 自定义音效优先,无则回退默认
+        AudioFX.playFirework();  // 烟花声不变(自定义只替换奖品音,不替换烟花)
         FX.confetti(80, ['#ffd700', '#ff4444', '#ff8800', '#fff'], true);
         FX.flash();
         FX.bounce(groupIdx);
         FX.resultText(PRIZE_NAME.first, 2500);
     } else if (prize === 'second') {  // 二等奖:大特效
-        AudioFX.playBig();
+        if (!SFXFX.play('second')) AudioFX.playBig();
         FX.confetti(50, ['#ffd700', '#ff4444', '#ff8800'], true);
         FX.shake();
         FX.resultText(PRIZE_NAME.second, 2000);
     } else if (prize === 'third') {  // 三等奖:小特效
-        AudioFX.playSmall();
+        if (!SFXFX.play('third')) AudioFX.playSmall();
         FX.confetti(30, ['#ffd700', '#ff6b6b', '#6bcf7f', '#4a90e2', '#fff']);
         FX.resultText(PRIZE_NAME.third, 1500);
     } else if (prize === 'consolation') {  // 安慰奖
-        AudioFX.playSmall();
+        if (!SFXFX.play('consolation')) AudioFX.playSmall();
         FX.resultText(PRIZE_NAME.consolation, 1500);
-    } else {  // 谢谢参与
+    } else {  // 谢谢参与(无自定义音效,用默认)
         AudioFX.playThanks();
         FX.emojiAnim();
     }
@@ -2455,6 +2575,87 @@ window.openMusicPanel = openMusicPanel;
 window.clearMusic = clearMusic;
 window.refreshMusicFileName = refreshMusicFileName;
 window.BGM = BGM;
+
+// ============================================
+// 自定义中奖音效导入
+// ============================================
+/** 4个奖项的显示名 + key */
+const SFX_LABELS = [
+    { key: 'first',       name: '一等奖' },
+    { key: 'second',      name: '二等奖' },
+    { key: 'third',       name: '三等奖' },
+    { key: 'consolation', name: '安慰奖' }
+];
+let _sfxPendingKey = null;  // 记录当前正在上传的奖项 key
+
+/** 打开自定义音效面板 */
+function openSfxPanel() {
+    renderSfxList();
+    document.getElementById('sfxPanel').classList.add('show');
+}
+
+/** 渲染4行音效列表 */
+function renderSfxList() {
+    const list = document.getElementById('sfxList');
+    if (!list) return;
+    list.innerHTML = SFX_LABELS.map(({key, name}) => {
+        const has = SFXFX.has(key);
+        const fname = SFXFX.getName(key);
+        const status = has ? ('已导入: ' + fname) : '默认音效';
+        return `<div class="sfx-row">
+            <span class="sfx-label">${name}</span>
+            <span class="sfx-status${has ? ' has-custom' : ''}">${status}</span>
+            <button class="sfx-upload" onclick="pickSfx('${key}')">上传音效</button>
+            <button class="sfx-restore" onclick="restoreSfx('${key}')"${has ? '' : ' disabled'}>恢复默认</button>
+        </div>`;
+    }).join('');
+}
+
+/** 触发文件选择器(记录当前正在上传哪个奖项) */
+function pickSfx(key) {
+    _sfxPendingKey = key;
+    const inp = document.getElementById('sfxInput');
+    if (inp) { inp.value = ''; inp.click(); }
+}
+
+/** 清除某奖项的自定义音效 */
+function restoreSfx(key) {
+    SFXFX.clear(key);
+    renderSfxList();
+}
+
+// 监听文件选择:校验音频 → SFXFX.loadFromFile → 刷新列表
+document.getElementById('sfxInput').addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file || !_sfxPendingKey) return;
+    if (!file.type.startsWith('audio/') && !/\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(file.name)) {
+        showModal('请选择音频文件(mp3/wav/ogg 等)');
+        return;
+    }
+    SFXFX.loadFromFile(_sfxPendingKey, file, (ok) => {
+        if (ok) {
+            showModal(`${SFX_LABELS.find(l => l.key === _sfxPendingKey).name}音效导入成功!`);
+            renderSfxList();
+        } else {
+            showModal('音频加载失败,请尝试其他文件');
+        }
+        _sfxPendingKey = null;
+    });
+});
+
+// 点击遮罩关闭
+document.getElementById('sfxPanel').addEventListener('click', (e) => {
+    if (e.target.id === 'sfxPanel') e.target.classList.remove('show');
+});
+
+// 页面加载时恢复已存音效
+SFXFX.init();
+
+window.openSfxPanel = openSfxPanel;
+window.pickSfx = pickSfx;
+window.restoreSfx = restoreSfx;
+window.renderSfxList = renderSfxList;
+window.SFXFX = SFXFX;
 
 /**
  * 电脑版自动缩放:内容超出视口时整体缩小,确保底部"再来一局"按钮可见
