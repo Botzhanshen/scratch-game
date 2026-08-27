@@ -1,0 +1,1907 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🎰 虚拟刮刮乐</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+html, body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; background: #1a0b2e; color: #fff; min-height: 100vh; overflow-x: hidden; }
+body { zoom: 0.9; }
+#app { max-width: 480px; margin: 0 auto; padding: 8px; position: relative; }
+
+/* ===== 顶部栏 ===== */
+.topbar { background: linear-gradient(135deg, #2d1b4e, #4a2c6e); border-radius: 12px; padding: 12px 20px; margin-bottom: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 16px; box-shadow: 0 4px 20px rgba(0,0,0,.4); }
+.title { font-size: 24px; font-weight: bold; background: linear-gradient(90deg, #ffd700, #ff6b6b); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+.balance-box { background: rgba(0,0,0,.3); padding: 8px 16px; border-radius: 8px; }
+.balance-label { font-size: 12px; color: #aaa; }
+.balance-val { font-size: 22px; font-weight: bold; color: #ffd700; }
+.free-tip { font-size: 13px; color: #6bcf7f; }
+.total-tip { font-size: 13px; color: #ffa500; font-weight: bold; min-height: 18px; }
+
+/* ===== 永久记录区(右上角) ===== */
+.record-box { background: rgba(0,0,0,.35); padding: 6px 10px; border-radius: 8px; font-size: 11px; color: #fff; line-height: 1.6; text-align: right; border: 1px solid rgba(255,255,255,.15); }
+.record-box .rec-row { white-space: nowrap; }
+.record-box .rec-val { color: #fff; font-weight: bold; }
+.spacer { flex: 1; }
+.loan-btns { display: flex; gap: 8px; }
+.loan-btn { padding: 8px 14px; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; transition: transform .15s; }
+.loan-btn:hover { transform: scale(1.05); }
+.loan-btn.low { background: #4a6fa5; color: #fff; }
+.loan-btn.high { background: linear-gradient(135deg, #ff4444, #ff8800); color: #fff; box-shadow: 0 0 12px rgba(255,68,68,.5); animation: pulseFire 1.2s infinite; }
+@keyframes pulseFire { 0%,100% { box-shadow: 0 0 12px rgba(255,68,68,.5); } 50% { box-shadow: 0 0 22px rgba(255,136,0,.8); } }
+
+/* ===== 幸运码 ===== */
+.lucky-area { background: rgba(0,0,0,.3); border-radius: 10px; padding: 10px; margin-bottom: 12px; text-align: center; }
+.lucky-label { font-size: 13px; color: #aaa; margin-bottom: 6px; }
+.lucky-code { display: flex; gap: 8px; justify-content: center; }
+.lucky-digit { width: 40px; height: 48px; background: linear-gradient(180deg, #ffd700, #ff9900); color: #1a0b2e; font-size: 28px; font-weight: bold; border-radius: 6px; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 8px rgba(255,215,0,.4); }
+
+/* ===== 刮卡区 ===== */
+.scratch-wrap { margin-bottom: 12px; }
+.scratch-col { background: rgba(0,0,0,.25); border-radius: 10px; padding: 10px; }
+.group { background: rgba(255,255,255,.05); border: 1px solid #6a4c9c; border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+.group-label { font-size: 13px; color: #aaa; width: 44px; flex-shrink: 0; }
+.mine-cells-wrap { position: relative; display: inline-flex; gap: 8px; cursor: crosshair; }
+.cell { position: relative; width: 40px; height: 48px; border-radius: 4px; overflow: hidden; background: #2d1b4e; flex-shrink: 0; cursor: pointer; }
+.cell-num { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: bold; color: #fff; z-index: 1; }
+/* 点对格子金光高亮 */
+.cell.correct-confirmed .cell-num { color: #ffd700; text-shadow: 0 0 6px #ffd700; }
+.cell.correct-confirmed { box-shadow: 0 0 8px rgba(255,215,0,.6); }
+/* 点错格子红色高亮 */
+.cell.wrong-clicked .cell-num { color: #ff4444; text-shadow: 0 0 6px #ff0033; }
+.cell.wrong-clicked { box-shadow: 0 0 8px rgba(255,68,68,.8); animation: wrongPulse .3s; }
+@keyframes wrongPulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.15); } }
+/* 作废组整体变暗 */
+.group.voided { opacity: .55; }
+.group.voided .cell { pointer-events: none; }
+/* 组头奖项显示 */
+.group-prize { font-size: 12px; font-weight: bold; margin-left: auto; text-align: right; flex-shrink: 0; min-width: 80px; }
+/* 整组刮层canvas,覆盖"我的码"6格 */
+.group-scratch-canvas { position: absolute; inset: 0; z-index: 2; border-radius: 4px; }
+.group.revealed .group-scratch-canvas { display: none; }
+
+/* ===== 进度/再来一局 ===== */
+.bottom-bar { background: rgba(0,0,0,.3); border-radius: 10px; padding: 12px; margin-bottom: 12px; text-align: center; }
+.progress-wrap { background: #2d1b4e; border-radius: 10px; height: 18px; overflow: hidden; margin-bottom: 10px; }
+.progress-fill { height: 100%; background: linear-gradient(90deg, #ffd700, #ff6b6b); width: 0%; transition: width .3s; }
+.progress-text { font-size: 12px; line-height: 18px; color: #fff; }
+.replay-btn { background: linear-gradient(135deg, #ffd700, #ff9900); color: #1a0b2e; border: none; padding: 12px 36px; font-size: 16px; font-weight: bold; border-radius: 30px; cursor: pointer; box-shadow: 0 4px 15px rgba(255,215,0,.4); transition: transform .15s; }
+.replay-btn:hover { transform: scale(1.05); }
+.replay-btn:disabled { opacity: .5; cursor: not-allowed; }
+
+/* ===== 逾期层 ===== */
+.overdue-layer { position: fixed; inset: 0; z-index: 50; pointer-events: none; overflow: hidden; }
+.overdue-item-wrap { position: absolute; top: 0; left: 0; will-change: transform; }
+.overdue-item-wrap.mobile-fixed { top: auto; left: auto; right: auto; bottom: auto; will-change: auto; transform: none !important; max-width: 45vw; }
+.overdue-item { color: #ff0033; font-size: 28px; font-weight: bold; text-shadow: 0 0 8px #ff0033, 2px 2px 4px #000; white-space: nowrap; }
+/* 手机版:字号变小,不挡核心区 */
+@media (max-width: 600px) {
+    .overdue-item { font-size: 16px; }
+    .overdue-item-wrap.mobile-fixed { max-width: 44vw; }
+}
+/* 三种震动模式:快/慢/间歇 */
+.overdue-shake-fast { animation: shakeFast 0.12s infinite; }
+.overdue-shake-slow { animation: shakeSlow 0.7s infinite; }
+.overdue-shake-intermittent { animation: shakeIntermittent 1.6s infinite; }
+@keyframes shakeFast { 0%,100% { transform: translate(0,0); } 25% { transform: translate(-3px,1px); } 50% { transform: translate(3px,-1px); } 75% { transform: translate(-2px,-1px); } }
+@keyframes shakeSlow { 0%,100% { transform: translate(0,0); } 25% { transform: translate(-4px,2px); } 50% { transform: translate(4px,-2px); } 75% { transform: translate(-3px,-1px); } }
+@keyframes shakeIntermittent { 0%,38% { transform: translate(0,0); } 42% { transform: translate(-4px,2px); } 46% { transform: translate(4px,-2px); } 50% { transform: translate(-3px,-1px); } 54%,100% { transform: translate(0,0); } }
+
+/* ===== 贷款面板 ===== */
+.loan-panel { position: fixed; inset: 0; background: rgba(0,0,0,.7); z-index: 100; display: none; align-items: center; justify-content: center; }
+.loan-panel.show { display: flex; }
+.loan-content { background: linear-gradient(135deg, #2d1b4e, #4a2c6e); border: 3px solid #fff; border-radius: 14px; padding: 20px; max-width: 560px; width: 90%; max-height: 80vh; overflow-y: auto; }
+.loan-title { font-size: 22px; font-weight: bold; color: #ffd700; margin-bottom: 16px; text-align: center; }
+.loan-section { background: rgba(0,0,0,.3); border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+.loan-section.high-sec { border: 2px solid #ff4444; }
+.loan-name { font-size: 16px; font-weight: bold; margin-bottom: 6px; }
+.loan-name.fire { color: #ff8800; }
+.loan-rate { font-size: 12px; color: #aaa; margin-bottom: 4px; }
+.loan-amount { font-size: 13px; color: #6bcf7f; margin-bottom: 8px; }
+.loan-debt { font-size: 13px; color: #ff6b6b; margin-bottom: 8px; }
+.loan-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.loan-actions button { padding: 6px 12px; border: none; border-radius: 6px; cursor: pointer; font-size: 12px; background: #4a6fa5; color: #fff; }
+.loan-actions button.repay { background: #6bcf7f; color: #1a0b2e; }
+.loan-actions button:disabled { opacity: .4; cursor: not-allowed; }
+.loan-close { display: block; margin: 16px auto 0; padding: 8px 28px; background: #6a4c9c; color: #fff; border: none; border-radius: 20px; cursor: pointer; }
+/* 自定义金额输入行 */
+.loan-input-row { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; align-items: center; }
+.loan-input { flex: 1; min-width: 80px; padding: 6px 10px; border: 1px solid #6a4c9c; border-radius: 6px; background: #1a0b2e; color: #fff; font-size: 13px; user-select: text; -webkit-user-select: text; -webkit-tap-highlight-color: transparent; outline: none; -webkit-appearance: none; appearance: none; }
+.loan-input::placeholder { color: #666; }
+.loan-input:focus, .loan-input:focus-visible { outline: none; border-color: #ffd700; box-shadow: 0 0 0 2px rgba(255,215,0,.3); }
+.loan-input-row button { padding: 6px 14px; border: none; border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: bold; -webkit-tap-highlight-color: transparent; outline: none; }
+.loan-input-row button.borrow { background: #4a6fa5; color: #fff; }
+.loan-input-row button.repay { background: #6bcf7f; color: #1a0b2e; }
+/* 公司卡片 */
+.company-card { border: 2px solid #ff4444; border-radius: 10px; padding: 12px; margin-bottom: 12px; background: rgba(255,68,68,.08); }
+.company-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; flex-wrap: wrap; gap: 6px; }
+.company-name { font-size: 16px; font-weight: bold; color: #ff8800; }
+.company-intro { font-size: 12px; color: #ffcc66; font-style: italic; margin: 4px 0 8px; line-height: 1.5; }
+.company-debt { font-size: 13px; color: #ff6b6b; font-weight: bold; }
+.loan-sub-item { background: rgba(0,0,0,.3); border-radius: 6px; padding: 8px 10px; margin-top: 8px; font-size: 12px; }
+
+/* ===== 弹窗 ===== */
+.modal { position: fixed; inset: 0; background: rgba(0,0,0,.8); z-index: 200; display: none; align-items: center; justify-content: center; }
+.modal.show { display: flex; }
+.modal-box { background: linear-gradient(135deg, #2d1b4e, #4a2c6e); padding: 28px; border-radius: 14px; text-align: center; max-width: 360px; }
+.modal-text { font-size: 18px; margin-bottom: 16px; }
+.modal-actions { display: flex; gap: 10px; justify-content: center; }
+.modal-actions button { padding: 10px 20px; border: none; border-radius: 20px; cursor: pointer; font-weight: bold; }
+.modal-actions .yes { background: #ff4444; color: #fff; }
+.modal-actions .no { background: #4a6fa5; color: #fff; }
+
+/* ===== 结果文字 ===== */
+.result-text { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%); font-size: 48px; font-weight: bold; color: #ffd700; text-shadow: 0 0 20px #ffd700, 0 0 40px #ff6b6b; z-index: 150; pointer-events: none; opacity: 0; transition: opacity .3s; }
+.result-text.show { opacity: 1; }
+
+/* ===== 粒子/闪光/晃动 ===== */
+.particle { position: fixed; z-index: 180; pointer-events: none; }
+.flash { position: fixed; inset: 0; background: #fff; z-index: 190; pointer-events: none; opacity: 0; }
+.shake-screen { animation: shakeScreen 0.5s; }
+@keyframes shakeScreen { 0%,100% { transform: translate(0,0); } 20% { transform: translate(-8px,2px); } 40% { transform: translate(8px,-2px); } 60% { transform: translate(-6px,3px); } 80% { transform: translate(6px,-3px); } }
+.emoji-anim { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%) scale(0); font-size: 80px; z-index: 160; pointer-events: none; }
+
+/* ===== 浮动加分提示 ===== */
+.float-plus { position: fixed; color: #ffd700; font-weight: bold; font-size: 20px; pointer-events: none; z-index: 170; text-shadow: 0 0 6px #000; animation: floatUp 1s ease-out forwards; }
+.float-plus.red { color: #ff4444; }
+@keyframes floatUp { 0% { opacity: 1; transform: translateY(0); } 100% { opacity: 0; transform: translateY(-40px); } }
+
+/* ===== 高利贷新公司窗口 ===== */
+.flash-loan-window { position: fixed; background: linear-gradient(135deg, #ff4444, #ff8800); border-radius: 12px; padding: 20px; z-index: 210; box-shadow: 0 0 30px rgba(255,68,68,.6); color: #fff; }
+.flash-loan-window h3 { font-size: 22px; margin-bottom: 10px; text-align: center; }
+.flash-loan-window .big { font-size: 28px; font-weight: bold; text-align: center; margin: 8px 0; }
+.flash-loan-window .small { font-size: 11px; text-align: right; opacity: .8; }
+.flash-loan-window .pitch { font-size: 13px; text-align: center; margin: 8px 0; font-style: italic; }
+.flash-loan-window button { display: block; margin: 8px auto 0; padding: 8px 24px; border: none; border-radius: 20px; cursor: pointer; font-weight: bold; }
+
+/* ===== 底部 ===== */
+.disclaimer { text-align: left; font-size: 11px; color: #ff6666; padding: 10px 12px; margin: 10px 8px; background: rgba(255,68,68,.08); border: 1px solid rgba(255,68,68,.4); border-radius: 6px; line-height: 1.6; }
+.disclaimer .disc-title { font-size: 13px; font-weight: bold; color: #ff4444; text-align: center; margin-bottom: 6px; letter-spacing: 1px; }
+.disclaimer .disc-body { color: #cccccc; }
+.disclaimer .disc-body p { margin: 0 0 8px; }
+.disclaimer .disc-body p:last-child { margin-bottom: 0; }
+.disclaimer .small-line { color: #888; text-align: center; margin-top: 6px; font-size: 10px; }
+
+/* 导入音乐面板(风格同 loan-panel) */
+.music-panel { position: fixed; inset: 0; background: rgba(0,0,0,.7); z-index: 100; display: none; align-items: center; justify-content: center; }
+.music-panel.show { display: flex; }
+.music-content { background: linear-gradient(135deg, #2d1b4e, #4a2c6e); border: 3px solid #ffd700; border-radius: 14px; padding: 22px; max-width: 420px; width: 90%; }
+.music-title { font-size: 20px; font-weight: bold; color: #ffd700; margin-bottom: 16px; text-align: center; }
+.music-row { background: rgba(0,0,0,.3); border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+.music-row .label { font-size: 13px; color: #aaa; margin-bottom: 6px; }
+.music-row .filename { font-size: 14px; color: #6bcf7f; word-break: break-all; }
+.music-row .filename.empty { color: #888; font-style: italic; }
+.music-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 12px; }
+.music-actions button { padding: 8px 16px; border: none; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: bold; }
+.music-actions .pick { background: #ffd700; color: #1a0b2e; }
+.music-actions .clear { background: #ff4444; color: #fff; }
+.music-actions .close { background: #4a6fa5; color: #fff; }
+.music-actions .test { background: #6bcf7f; color: #1a0b2e; }
+.music-tip { font-size: 11px; color: #888; margin-top: 8px; line-height: 1.5; text-align: left; }
+#importMusicInput { display: none; }
+.bgm-import-btn { display: block; margin: 8px auto 4px; padding: 6px 14px; background: linear-gradient(135deg, #ffd700, #ffaa00); color: #1a0b2e; border: none; border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: bold; }
+</style>
+</head>
+<body>
+<div id="app">
+    <!-- 顶部栏 -->
+    <div class="topbar">
+        <div class="title">🎰 刮刮乐</div>
+        <div class="balance-box">
+            <div class="balance-label">积分余额</div>
+            <div class="balance-val" id="balanceVal">0.00</div>
+        </div>
+        <div class="free-tip" id="freeTip">📅 今日首抽免费 ✔</div>
+        <div class="total-tip" id="totalTip">合计: +0.00</div>
+        <div class="spacer"></div>
+        <div class="record-box">
+            <div class="rec-row">最高负债: <span class="rec-val" id="recMaxDebt">0.00</span></div>
+            <div class="rec-row">借款次数: <span class="rec-val" id="recLoanCount">0</span></div>
+            <div class="rec-row">最长逾期: <span class="rec-val" id="recMaxOverdue">0小时</span></div>
+        </div>
+        <div class="loan-btns">
+            <button class="loan-btn low" id="btnLowLoan">低利贷</button>
+            <button class="loan-btn high" id="btnHighLoan">🔥 闪电贷</button>
+        </div>
+    </div>
+
+    <!-- 本期幸运码(固定顶部,只显示一次) -->
+    <div class="lucky-area">
+        <div class="lucky-label">本期幸运码</div>
+        <div class="lucky-code" id="luckyCode"></div>
+    </div>
+
+    <!-- 刮卡区(6组,每组6数字+确认按钮,与幸运码逐位对齐) -->
+    <div class="scratch-wrap">
+        <div class="scratch-col" id="colLeft"></div>
+    </div>
+
+    <!-- 进度/再来一局 -->
+    <div class="bottom-bar">
+        <div class="progress-wrap">
+            <div class="progress-fill" id="progressFill"></div>
+            <div class="progress-text" id="progressText">0%</div>
+        </div>
+        <button class="replay-btn" id="replayBtn">再来一局</button>
+    </div>
+
+    <!-- 逾期层 -->
+    <div class="overdue-layer" id="overdueLayer"></div>
+
+    <!-- 导入音乐按钮(放在免责声明上方) -->
+    <button class="bgm-import-btn" onclick="openMusicPanel()">🎵 导入音乐</button>
+
+    <!-- 导入音乐面板 -->
+    <div class="music-panel" id="musicPanel">
+        <div class="music-content">
+            <div class="music-title">🎵 自定义背景音乐</div>
+            <div class="music-row">
+                <div class="label">当前音乐:</div>
+                <div class="filename empty" id="musicFileName">未导入</div>
+            </div>
+            <div class="music-actions">
+                <button class="pick" onclick="document.getElementById('importMusicInput').click()">选择音乐文件</button>
+                <button class="test" onclick="BGM.play()">试听</button>
+                <button class="clear" onclick="clearMusic()">清除</button>
+                <button class="close" onclick="document.getElementById('musicPanel').classList.remove('show')">关闭</button>
+            </div>
+            <div class="music-tip">
+                · 支持 mp3 / wav / ogg 等常见音频格式<br>
+                · 音乐仅在点击"再来一局"且新刮刮乐成功生成后播放<br>
+                · 整段播完为止,不循环;游戏内音效(叮声、欢呼声)会正常叠加,优先级高于背景音乐<br>
+                · 音量固定为 0.25,不会盖过游戏内音效<br>
+                · 刷新页面后需重新导入(object URL 不持久化)
+            </div>
+        </div>
+        <input type="file" id="importMusicInput" accept="audio/*">
+    </div>
+
+    <!-- 免责声明 -->
+    <div class="disclaimer">
+        <div class="disc-title">【免责声明】</div>
+        <div class="disc-body">
+            <p>本游戏内所有积分为虚拟积分，不涉及真实金钱交易，非赌博/博彩活动</p>
+            <p>贷款、逾期、催债等情节纯属虚构游戏机制，旨在警示高利贷与过度借贷的危害，绝不美化、教唆、宣传或引导任何现实违法行为（包括但不限于高利贷、暴力催收等）</p>
+            <p>所有公司名称、广告语、利率设定均为艺术虚构，与现实任何机构无关，如有雷同纯属巧合</p>
+            <p>本游戏仅供娱乐，不构成任何金融、法律、投资建议，请勿模仿游戏内行为</p>
+            <p>建议18岁以上玩家体验（开发者测试行为不在此限），未成年人请在家长陪同下了解其警示意义</p>
+        </div>
+    </div>
+</div>
+
+<!-- 贷款面板 -->
+<div class="loan-panel" id="loanPanel">
+    <div class="loan-content" id="loanContent"></div>
+</div>
+
+<!-- 通用弹窗 -->
+<div class="modal" id="modal">
+    <div class="modal-box">
+        <div class="modal-text" id="modalText"></div>
+        <div class="modal-actions" id="modalActions"></div>
+    </div>
+</div>
+
+<!-- 结果文字 -->
+<div class="result-text" id="resultText"></div>
+
+<!-- 闪光层 -->
+<div class="flash" id="flash"></div>
+
+<script>
+// ============================================
+// 一、Storage 封装
+// ============================================
+const Storage = {
+    KEY_BALANCE: 'scratch_balance',
+    KEY_FREE_DATE: 'scratch_free_date',
+    KEY_FREE_USED: 'scratch_free_used',
+    KEY_LOANS: 'scratch_loans',
+    KEY_MAX_DEBT: 'scratch_max_debt',
+    KEY_LOAN_COUNT: 'scratch_loan_count',
+    KEY_MAX_OVERDUE_MS: 'scratch_max_overdue_ms',
+    KEY_HIGH_COMPANIES: 'scratch_high_companies',
+    KEY_HIGH_COMPANY_COUNT: 'scratch_high_company_count',
+    get(k, def) { try { const v = localStorage.getItem(k); return v === null ? def : JSON.parse(v); } catch(e) { console.warn('Storage.get failed', k, e.message); return def; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch(e) { console.warn('Storage.set failed', k, e.message); } },
+    // 检测 localStorage 是否可用(file:// 协议下可能受限)
+    available() { try { localStorage.setItem('__test__', '1'); localStorage.removeItem('__test__'); return true; } catch(e) { return false; } }
+};
+
+// ============================================
+// 二、全局状态
+// ============================================
+const State = {
+    balance: 0,
+    freeDate: '',
+    freeUsed: false,
+    loans: [],         // {id, kind, principal, borrowAt, baseRate, repaid, companyNo, windowShape, overdueStart}
+    groups: [],        // 6组 {prize, cells[6], revealed[6], confirmed[6]}
+    luckyCode: [],
+    currentTotal: 0,  // 当前局已确认的合计
+    lastRoundPrize: 'none',  // 上一局最终结果(用于动态概率修正)
+    // 高利贷公司计数(每还清一笔弹出新公司)
+    highLoanCompanyCount: 0,
+    // 高利贷公司名称映射 {companyNo: {name, intro}}
+    highLoanCompanies: {},
+    // 永久记录(永不自动清零)
+    maxDebt: 0,         // 历史最高负债
+    loanCount: 0,       // 累计借款次数
+    maxOverdueMs: 0     // 最长逾期时长(ms)
+};
+
+// ============================================
+// 三、工具函数
+// ============================================
+// 四舍五入到两位小数(Number.EPSILON 修正浮点误差,如 1.005 → 1.01)
+function round2(x) { return Math.round((x + Number.EPSILON) * 100) / 100; }
+// 统一两位小数显示格式(如 100 → "100.00", 45.5 → "45.50")
+function fmt2(x) { return Number(x || 0).toFixed(2); }
+const rand = (n) => Math.floor(Math.random() * n);
+const pick = (arr) => arr[rand(arr.length)];
+const todayStr = () => { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth()+1) + '-' + d.getDate(); };
+
+// ============================================
+// 四、音效(Web Audio 合成)
+// ============================================
+const AudioFX = {
+    ctx: null,
+    noiseSource: null,
+    noiseGain: null,
+    pinkSource: null,
+    pinkGain: null,
+    ensureCtx() { if (!this.ctx) { try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch(e) {} } return this.ctx; },
+    // 生成白噪音 buffer
+    makeWhiteNoise(duration) {
+        const ctx = this.ensureCtx(); if (!ctx) return null;
+        const len = ctx.sampleRate * duration;
+        const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+        return buf;
+    },
+    // 生成粉红噪音(低频成分更多,更柔和)
+    makePinkNoise(duration) {
+        const ctx = this.ensureCtx(); if (!ctx) return null;
+        const len = ctx.sampleRate * duration;
+        const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        let b0=0,b1=0,b2=0,b3=0,b4=0,b5=0,b6=0;
+        for (let i = 0; i < len; i++) {
+            const w = Math.random() * 2 - 1;
+            b0 = 0.99886 * b0 + w * 0.0555179;
+            b1 = 0.99332 * b1 + w * 0.0750759;
+            b2 = 0.96900 * b2 + w * 0.1538520;
+            b3 = 0.86650 * b3 + w * 0.3106400;
+            b4 = 0.55000 * b4 + w * 0.5329560;
+            b5 = -0.76900 * b5 + w * 0.4329010;
+            b6 = -0.30000 * b6 + w * 0.7;
+            data[i] = (b0+b1+b2+b3+b4+b5+b6) * 0.11;
+        }
+        return buf;
+    },
+    // 刮擦声:白噪音+粉红噪音混合,刮卡时持续播放,停止时淡出
+    startScratch() {
+        const ctx = this.ensureCtx(); if (!ctx) return;
+        if (this.noiseSource) return;
+        // 白噪音
+        const wBuf = this.makeWhiteNoise(1);
+        const wSrc = ctx.createBufferSource(); wSrc.buffer = wBuf; wSrc.loop = true;
+        const wFilter = ctx.createBiquadFilter(); wFilter.type = 'highpass'; wFilter.frequency.value = 2000;
+        const wGain = ctx.createGain(); wGain.gain.value = 0.08;
+        wSrc.connect(wFilter); wFilter.connect(wGain); wGain.connect(ctx.destination); wSrc.start();
+        // 粉红噪音
+        const pBuf = this.makePinkNoise(1);
+        const pSrc = ctx.createBufferSource(); pSrc.buffer = pBuf; pSrc.loop = true;
+        const pGain = ctx.createGain(); pGain.gain.value = 0.06;
+        const pFilter = ctx.createBiquadFilter(); pFilter.type = 'bandpass'; pFilter.frequency.value = 800; pFilter.Q.value = 0.5;
+        pSrc.connect(pFilter); pFilter.connect(pGain); pGain.connect(ctx.destination); pSrc.start();
+        this.noiseSource = wSrc; this.noiseGain = wGain;
+        this.pinkSource = pSrc; this.pinkGain = pGain;
+    },
+    stopScratch() {
+        const ctx = this.ensureCtx(); if (!ctx) return;
+        if (this.noiseGain) {
+            // 淡出 80ms
+            const t = ctx.currentTime;
+            this.noiseGain.gain.cancelScheduledValues(t);
+            this.noiseGain.gain.setValueAtTime(this.noiseGain.gain.value, t);
+            this.noiseGain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+        }
+        if (this.pinkGain) {
+            const t = ctx.currentTime;
+            this.pinkGain.gain.cancelScheduledValues(t);
+            this.pinkGain.gain.setValueAtTime(this.pinkGain.gain.value, t);
+            this.pinkGain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+        }
+        const srcs = [this.noiseSource, this.pinkSource];
+        setTimeout(() => { srcs.forEach(s => { if (s) { try { s.stop(); } catch(e){} } }); }, 120);
+        this.noiseSource = null; this.noiseGain = null;
+        this.pinkSource = null; this.pinkGain = null;
+    },
+    // 叮声(点对正确):800→1200Hz 快速衰减正弦波
+    playDing() {
+        const ctx = this.ensureCtx(); if (!ctx) return;
+        const t = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(800, t);
+        osc.frequency.exponentialRampToValueAtTime(1200, t + 0.05);
+        g.gain.setValueAtTime(0.3, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+        osc.connect(g); g.connect(ctx.destination);
+        osc.start(t); osc.stop(t + 0.25);
+    },
+    // 错误音(点错作废):低频锯齿波快速衰减,短促刺耳
+    playWrong() {
+        const ctx = this.ensureCtx(); if (!ctx) return;
+        const t = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(220, t);
+        osc.frequency.exponentialRampToValueAtTime(60, t + 0.25);
+        g.gain.setValueAtTime(0.3, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+        // 加一个高频噪声叠加,更刺耳
+        const nBuf = this.makeWhiteNoise(0.3);
+        const nSrc = ctx.createBufferSource(); nSrc.buffer = nBuf;
+        const nFilter = ctx.createBiquadFilter(); nFilter.type = 'highpass'; nFilter.frequency.value = 3000;
+        const nGain = ctx.createGain();
+        nGain.gain.setValueAtTime(0.15, t);
+        nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+        nSrc.connect(nFilter); nFilter.connect(nGain); nGain.connect(ctx.destination);
+        osc.connect(g); g.connect(ctx.destination);
+        osc.start(t); osc.stop(t + 0.3);
+        nSrc.start(t); nSrc.stop(t + 0.3);
+    },
+    // 谢谢参与:白噪音快速衰减,频率从高到低,模拟泄气声
+    playThanks() {
+        const ctx = this.ensureCtx(); if (!ctx) return;
+        const t = ctx.currentTime;
+        const buf = this.makeWhiteNoise(0.6);
+        const src = ctx.createBufferSource(); src.buffer = buf;
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(3000, t);
+        filter.frequency.exponentialRampToValueAtTime(200, t + 0.5);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.25, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
+        src.connect(filter); filter.connect(g); g.connect(ctx.destination);
+        src.start(t); src.stop(t + 0.6);
+    },
+    // 三等奖/安慰奖:多个短促方波叠加,快节奏欢呼,0.5秒
+    playSmall() {
+        const ctx = this.ensureCtx(); if (!ctx) return;
+        const t = ctx.currentTime;
+        const freqs = [523, 659, 784, 1047]; // C5 E5 G5 C6 上行琶音
+        freqs.forEach((f, i) => {
+            const osc = ctx.createOscillator();
+            const g = ctx.createGain();
+            osc.type = 'square';
+            osc.frequency.value = f;
+            const start = t + i * 0.12;
+            g.gain.setValueAtTime(0, start);
+            g.gain.linearRampToValueAtTime(0.15, start + 0.02);
+            g.gain.exponentialRampToValueAtTime(0.001, start + 0.15);
+            osc.connect(g); g.connect(ctx.destination);
+            osc.start(start); osc.stop(start + 0.16);
+        });
+    },
+    // 一等奖/二等奖:多个正弦波叠加,模拟人群"哇——!",2秒
+    playBig() {
+        const ctx = this.ensureCtx(); if (!ctx) return;
+        const t = ctx.currentTime;
+        // 主旋律:上升的正弦波
+        const freqs = [392, 523, 659, 784, 1047]; // G4 C5 E5 G5 C6
+        freqs.forEach((f, i) => {
+            const osc = ctx.createOscillator();
+            const g = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.value = f;
+            const start = t + i * 0.15;
+            g.gain.setValueAtTime(0, start);
+            g.gain.linearRampToValueAtTime(0.18, start + 0.05);
+            g.gain.setValueAtTime(0.18, start + 1.0);
+            g.gain.exponentialRampToValueAtTime(0.001, t + 2.0);
+            osc.connect(g); g.connect(ctx.destination);
+            osc.start(start); osc.stop(t + 2.0);
+        });
+        // 叠加一个高频"哇"的颤音
+        const wow = ctx.createOscillator();
+        const wGain = ctx.createGain();
+        wow.type = 'sine';
+        wow.frequency.setValueAtTime(800, t);
+        wow.frequency.linearRampToValueAtTime(1200, t + 0.5);
+        wow.frequency.linearRampToValueAtTime(1000, t + 1.5);
+        wGain.gain.setValueAtTime(0, t);
+        wGain.gain.linearRampToValueAtTime(0.12, t + 0.3);
+        wGain.gain.setValueAtTime(0.12, t + 1.2);
+        wGain.gain.exponentialRampToValueAtTime(0.001, t + 2.0);
+        wow.connect(wGain); wGain.connect(ctx.destination);
+        wow.start(t); wow.stop(t + 2.0);
+    },
+    // 礼花爆炸:白噪音短脉冲 + 高频噪音叠加
+    playFirework() {
+        const ctx = this.ensureCtx(); if (!ctx) return;
+        const t = ctx.currentTime;
+        // 上升嘶声
+        const buf = this.makeWhiteNoise(0.3);
+        const src = ctx.createBufferSource(); src.buffer = buf;
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass'; filter.frequency.setValueAtTime(500, t);
+        filter.frequency.exponentialRampToValueAtTime(4000, t + 0.2);
+        filter.Q.value = 1;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(0.2, t + 0.15);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+        src.connect(filter); filter.connect(g); g.connect(ctx.destination);
+        src.start(t); src.stop(t + 0.3);
+        // 爆炸:短脉冲白噪音
+        const buf2 = this.makeWhiteNoise(0.15);
+        const src2 = ctx.createBufferSource(); src2.buffer = buf2;
+        const g2 = ctx.createGain();
+        g2.gain.setValueAtTime(0.4, t + 0.2);
+        g2.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+        const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1000;
+        src2.connect(hp); hp.connect(g2); g2.connect(ctx.destination);
+        src2.start(t + 0.2); src2.stop(t + 0.4);
+    }
+};
+
+// ============================================
+// 四又二分之一、背景音乐(好运来高潮片段,HTML5 Audio)
+// ============================================
+// 与 AudioFX(Web Audio API)独立,游戏内叮声/欢呼等会自然叠加播放,优先级更高
+const BGM = {
+    audio: null,           // HTMLAudioElement,用户导入文件后创建
+    BASE_VOL: 0.25,        // 音量压低,不盖过游戏内音效
+    fileName: "",          // 当前导入的文件名(用于显示)
+
+    // 从用户选择的文件加载音频(创建 object URL,非持久化,刷新页面需重新导入)
+    loadFromFile(file) {
+        if (!file) return false;
+        // 释放旧的 object URL
+        if (this.audio && this.audio.src && this.audio.src.startsWith("blob:")) {
+            try { URL.revokeObjectURL(this.audio.src); } catch(e) {}
+        }
+        try {
+            const url = URL.createObjectURL(file);
+            this.audio = new Audio(url);
+            this.audio.volume = this.BASE_VOL;
+            this.audio.loop = false;  // 不循环,播完即停
+            this.fileName = file.name;
+            return true;
+        } catch(e) {
+            this.audio = null;
+            this.fileName = "";
+            return false;
+        }
+    },
+
+    // 清除当前导入的音频
+    clear() {
+        if (this.audio && this.audio.src && this.audio.src.startsWith("blob:")) {
+            try { URL.revokeObjectURL(this.audio.src); } catch(e) {}
+        }
+        this.audio = null;
+        this.fileName = "";
+    },
+
+    // 播放(从头到尾,不循环);用户未导入则跳过
+    play() {
+        if (!this.audio) return;  // 未导入音频,静默跳过
+        try {
+            this.audio.pause();
+            this.audio.currentTime = 0;
+            this.audio.volume = this.BASE_VOL;
+            // 借用户手势顺便解锁 AudioContext(用于叠加游戏内音效)
+            const ctx = AudioFX.ensureCtx();
+            if (ctx && ctx.state === "suspended") { try { ctx.resume(); } catch(e){} }
+            const p = this.audio.play();
+            if (p && p.catch) p.catch(()=>{});
+        } catch(e) {}
+    }
+};
+
+// ============================================
+// 五、奖项引擎(方案B)
+// ============================================
+// 整组刮完后一次性结算的总积分(不是每格)
+// 奖项积分(两位小数浮点存储,显示用 fmt2 统一格式化)
+const PRIZE_TOTAL = { first: 200.0, second: 45.0, third: 20.0, consolation: 10.0, none: 0.0 };
+const PRIZE_NAME = { first: '🎉 一等奖!', second: '🎊 二等奖!', third: '✨ 三等奖', consolation: '💎 安慰奖', none: '😅 下次一定!' };
+
+// 按玩家实际确认的正确格数决定档位(不预设奖项)
+function confirmedCountToPrize(count) {
+    if (count >= 6) return 'first';
+    if (count === 5) return 'second';
+    if (count >= 3) return 'third';
+    if (count >= 1) return 'consolation';
+    return 'none';
+}
+
+// 固定概率(first 0.05%, second 1.95%, third 3%, consolation 5%, none 90%)
+const BASE_RATES = { first: 0.0005, second: 0.0195, third: 0.03, consolation: 0.05 };
+
+// 有钱变衰:余额>100 时按线性下降,余额≥500 锁死 50%
+function balanceFactor(balance) {
+    return 1 - 0.5 * Math.min(1, Math.max(0, (balance - 100) / 400));
+}
+
+// 按固定概率抽奖(每局固定,不做动态修正),有钱变衰按当前余额折扣
+function rollPrize(allowFirst, balance) {
+    const k = balanceFactor(balance);
+    const r = Math.random();
+    let acc = 0;
+    if (allowFirst) { acc += BASE_RATES.first * k; if (r < acc) return 'first'; }
+    acc += BASE_RATES.second * k; if (r < acc) return 'second';
+    acc += BASE_RATES.third * k; if (r < acc) return 'third';
+    acc += BASE_RATES.consolation * k; if (r < acc) return 'consolation';
+    return 'none'; // 下降的份额全部转移到谢谢参与
+}
+
+// 全局抽奖:决定6组奖项(固定概率 × 有钱变衰系数)
+function rollAllPrizes() {
+    const TOTAL = 6;
+    const prizes = new Array(TOTAL);
+    const bal = State.balance; // 开新局时的余额
+    // 1. 随机选1组作为潜在一等奖组
+    const potentialFirstIdx = rand(TOTAL);
+    prizes[potentialFirstIdx] = rollPrize(true, bal);
+    // 2. 其余组排除一等奖
+    for (let i = 0; i < TOTAL; i++) {
+        if (i === potentialFirstIdx) continue;
+        prizes[i] = rollPrize(false, bal);
+    }
+    // 3. 二等奖全局上限:超过1个,多余的降级为三等奖
+    const MAX_SECOND = 1;
+    let secondCount = prizes.filter(p => p === 'second').length;
+    if (secondCount > MAX_SECOND) {
+        let toDowngrade = secondCount - MAX_SECOND;
+        for (let i = 0; i < TOTAL && toDowngrade > 0; i++) {
+            if (prizes[i] === 'second') { prizes[i] = 'third'; toDowngrade--; }
+        }
+    }
+    return prizes;
+}
+
+// 根据奖项构造6格牌面,返回 {cells, correctCount}
+function buildCells(prize, luckyCode) {
+    const cells = new Array(6);
+    const wrong = (pos) => { const correct = luckyCode[pos]; let n; do { n = rand(10); } while (n === correct); return n; };
+    let correctCount = 0;
+    if (prize === 'first') {
+        for (let i = 0; i < 6; i++) cells[i] = luckyCode[i];
+        correctCount = 6;
+    } else if (prize === 'second') {
+        for (let i = 0; i < 6; i++) cells[i] = luckyCode[i];
+        const errPos = rand(6); cells[errPos] = wrong(errPos);
+        correctCount = 5;
+    } else if (prize === 'third') {
+        correctCount = Math.random() < 0.5 ? 3 : 4;
+        const positions = [0,1,2,3,4,5].sort(() => Math.random()-0.5).slice(0, correctCount);
+        for (let i = 0; i < 6; i++) cells[i] = positions.includes(i) ? luckyCode[i] : wrong(i);
+    } else if (prize === 'consolation') {
+        correctCount = Math.random() < 0.5 ? 1 : 2;
+        const positions = [0,1,2,3,4,5].sort(() => Math.random()-0.5).slice(0, correctCount);
+        for (let i = 0; i < 6; i++) cells[i] = positions.includes(i) ? luckyCode[i] : wrong(i);
+    } else { // none: 0对
+        for (let i = 0; i < 6; i++) cells[i] = wrong(i);
+        correctCount = 0;
+    }
+    return { cells, correctCount };
+}
+
+// ============================================
+// 六、贷款系统
+// ============================================
+const PITCH_LINES = [
+    '一夜暴富,从此走向人生巅峰',
+    '你有想象过富豪的生活吗?',
+    '想要有房、有车、有存款?',
+    '来借我们某某信誉贷款',
+    '利息低至 0.1%!'  // 旁边小字:每小时
+];
+const OVERDUE_LINES = [
+    '⚠️ 还钱!',
+    '⚠️ 再不还钱找上门',
+    '⚠️ 再不还钱天天催',
+    '⚠️ 再不还钱没完没了'
+];
+// 闪电贷公司名称 + 完整广告语(随机分配,用于区分不同公司,讽刺意味)
+const HIGH_LOAN_COMPANIES = [
+    { name: '金蟾国际资本', intro: '想要人生一夜暴富吗？就来金蟾国际。钱不是问题，是解决问题的答案。' },
+    { name: '阎王债行',     intro: '明面利息看得见，背后代价算不清。签字画押，身家做保。' },
+    { name: '黑石基金',     intro: '石头都能挤出水，何况是钱？只要你能借，我就能贷。' },
+    { name: '秒到账钱庄',   intro: '有钱才是横着走的资本。10秒审核，2秒到账，保你衣食无忧。' },
+    { name: '黄金罗盘借贷', intro: '你缺的不是能力，是再来一次的筹码。来黄金罗盘，享黄金人生。' },
+    { name: '明日花金融',   intro: '花今天的钱，圆明天的梦。世界上有那么多首富，为什么没有一个是你？' },
+    { name: '幸运轮盘贷',   intro: '拼运气不如拼我。只要你有这个资本，你敢要多少我就敢给多少。' },
+    { name: '及时雨典当',   intro: '别卖车卖房了，卖点未来的时间给我。拿小钱换大钱。' }
+];
+
+// 高利贷额度(二次函数,两位小数,不再强制尾数5或0)
+function calcHighLoanAmount(balance) {
+    const base = 100000 / (1 + Math.pow(balance / 1000, 2));
+    return round2(Math.max(0, base));
+}
+
+// 高利贷当前利率(15% + 5%/小时, 按经过整小时数)
+function calcHighRate(loan) {
+    const hours = (Date.now() - loan.borrowAt) / 3600000;
+    return 0.15 + Math.floor(hours) * 0.05;
+}
+
+// 单笔贷款当前应还(剩余本金 + 未付利息, 利息按剩余本金计算, 两位小数)
+// 累积利息:从上次累积时刻到现在,利息增量加到 loan.accruedInterest
+// 这是统一的"利息账本",避免 calcDebt 和 _applyRepay 各自算 hours 导致不一致
+function _accrueInterest(loan) {
+    if (!loan) return;
+    const now = Date.now();
+    const last = loan.lastAccrueAt || loan.borrowAt;
+    const dt = (now - last) / 3600000; // 小时数
+    if (dt <= 0) return;
+    const remainingPrincipal = Math.max(0, loan.principal - (loan.repaidPrincipal || 0));
+    const rate = loan.kind === 'high' ? calcHighRate(loan) : 0.15;
+    const inc = remainingPrincipal * rate * dt;
+    loan.accruedInterest = round2((loan.accruedInterest || 0) + inc);
+    loan.lastAccrueAt = now;
+}
+
+// 计算当前欠款(本金 + 未付累积利息)
+function calcDebt(loan) {
+    if (!loan) return 0;
+    _accrueInterest(loan); // 先累积到当前时刻
+    const remainingPrincipal = Math.max(0, loan.principal - (loan.repaidPrincipal || 0));
+    const owedInterest = Math.max(0, (loan.accruedInterest || 0) - (loan.paidInterest || 0));
+    return round2(remainingPrincipal + owedInterest);
+}
+
+// 6位编号(0补齐)
+function formatLoanId(n) { return String(n).padStart(6, '0'); }
+
+// 借低利贷(快捷入口,兼容老调用)
+function borrowLow(amount) {
+    if (State.balance < 1000) { showModal('余额不足1000,无法解锁低利贷!'); return; }
+    const maxAmt = round2(Math.min(300, State.balance * 1.5));
+    if (maxAmt < 10) { showModal('可借额度太小!'); return; }
+    if (amount != null) {
+        // 自定义金额直接借入
+        customBorrow('low', 0, amount, maxAmt);
+        return;
+    }
+    showAmountPrompt('低利贷 借款', [50, 100, maxAmt], (amt) => customBorrow('low', 0, amt, maxAmt));
+}
+
+// 借高利贷(创建新公司,amount 可选快捷金额;每次借入自动创建新 companyNo)
+function borrowHigh(amount) {
+    const maxAmt = calcHighLoanAmount(State.balance);
+    if (maxAmt < 5) { showModal('可借额度太小!'); return; }
+    const companyNo = ++State.highLoanCompanyCount;
+    // 随机分配公司名称 + 介绍
+    const companyInfo = pick(HIGH_LOAN_COMPANIES);
+    State.highLoanCompanies[companyNo] = { name: companyInfo.name, intro: companyInfo.intro };
+    Storage.set(Storage.KEY_HIGH_COMPANIES, State.highLoanCompanies);
+    Storage.set(Storage.KEY_HIGH_COMPANY_COUNT, State.highLoanCompanyCount);
+    if (amount != null) {
+        // 直接按指定金额创建新公司
+        customBorrow('high', companyNo, amount, maxAmt);
+        return;
+    }
+    const pitch = pick(PITCH_LINES);
+    const presetAmts = [100, 500, maxAmt].filter(a => a <= maxAmt);
+    showAmountPrompt('🔥 ' + companyInfo.name + ' 借款 — #' + companyNo, presetAmts, (amt) => customBorrow('high', companyNo, amt, maxAmt), pitch);
+}
+
+// 自定义借入核心(校验 + 创建 loan 记录)
+function customBorrow(kind, companyNo, amount, maxAmt) {
+    // 校验:正数(允许两位小数)
+    if (!Number.isFinite(amount) || amount <= 0) { showModal('请输入正数金额(最多两位小数)!'); return; }
+    amount = round2(amount);
+    if (amount > maxAmt) { showModal('超过可借额度(' + fmt2(maxAmt) + ')!'); return; }
+    // 低利贷额外校验:需要余额≥1000(已经由 borrowLow 校验,这里兜底)
+    if (kind === 'low' && State.balance < 1000) { showModal('余额不足1000,无法解锁低利贷!'); return; }
+    const now = Date.now();
+    const loan = {
+        id: (kind === 'low' ? 'L' : 'H') + formatLoanId(State.loans.length + 1),
+        kind: kind, principal: amount, borrowAt: now,
+        baseRate: 0.15, repaidPrincipal: 0, paidInterest: 0,
+        accruedInterest: 0, lastAccrueAt: now, // 累积利息账本(向后兼容:undefined 时 _accrueInterest 用 borrowAt 兜底)
+        companyNo: companyNo,
+        windowShape: kind === 'low' ? 'rect' : pick(['square', 'rect', 'tall']),
+        overdueStart: null
+    };
+    State.loans.push(loan);
+    Storage.set(Storage.KEY_LOANS, State.loans);
+    State.balance = round2(State.balance + amount);
+    Storage.set(Storage.KEY_BALANCE, State.balance);
+    State.loanCount++;
+    Storage.set(Storage.KEY_LOAN_COUNT, State.loanCount);
+    showFloatPlus('+' + fmt2(amount), true);
+    refreshAll();
+    showModal('借款成功! +' + fmt2(amount));
+}
+
+// 还款(单笔借据,支持自定义金额)
+function repayLoan(loanIdx, amount) {
+    const loan = State.loans[loanIdx];
+    if (!loan) { showModal('借据不存在,请刷新面板!'); return; }
+    const debt = calcDebt(loan);
+    if (debt <= 0) { showModal('该笔已还清!'); return; }
+    if (State.balance <= 0) { showModal('余额不足,无法还款!'); return; }
+    // 自定义金额校验(允许两位小数 + 0.005 容差,避免浮点精度误拦截)
+    if (amount != null) {
+        if (!Number.isFinite(amount) || amount <= 0) { showModal('请输入正数金额(最多两位小数)!'); return; }
+        amount = round2(amount);
+        if (round2(amount - debt) > 0.005) { showModal('超过当前欠款(' + fmt2(debt) + ')!'); return; }
+        if (round2(amount - State.balance) > 0.005) { showModal('超过余额(' + fmt2(State.balance) + ')!'); return; }
+        // 容差内自动截断到 debt 或 balance(取较小者)
+        if (amount > debt) amount = debt;
+        if (amount > State.balance) amount = State.balance;
+    }
+    const payAmount = round2(Math.min(State.balance, amount != null ? amount : debt, debt));
+    const result = _applyRepay(loan, payAmount);
+    _finalizeRepay([loan]);
+    const remaining = round2(payAmount - result.paid);
+    State.balance = round2(State.balance - (payAmount - remaining));
+    Storage.set(Storage.KEY_BALANCE, State.balance);
+    refreshAll();
+    const actualPaid = round2(payAmount - remaining);
+    if (actualPaid < debt && amount == null) {
+        showModal('余额不足,已还 ' + fmt2(actualPaid) + ',剩余欠款保留!');
+    } else {
+        showModal('还款成功!已还 ' + fmt2(actualPaid));
+    }
+}
+
+// 内部:对一笔 loan 应用给定金额还款,返回 {paid}
+// 顺序:先还利息再还本金(用户 Q4 拍板)
+function _applyRepay(loan, payAmount) {
+    _accrueInterest(loan); // 先累积利息到当前时刻,保证和 calcDebt 一致
+    let remaining = payAmount;
+    let paid = 0;
+    // 1. 先还利息(用累积利息账本,不再重新算 hours)
+    const owedInterest = Math.max(0, (loan.accruedInterest || 0) - (loan.paidInterest || 0));
+    const toInterest = Math.min(remaining, owedInterest);
+    loan.paidInterest = round2((loan.paidInterest || 0) + toInterest);
+    remaining = round2(remaining - toInterest);
+    paid = round2(paid + toInterest);
+    // 2. 再还本金
+    if (remaining > 0) {
+        const remainingPrincipal = Math.max(0, loan.principal - (loan.repaidPrincipal || 0));
+        const toPrincipal = Math.min(remaining, remainingPrincipal);
+        loan.repaidPrincipal = round2((loan.repaidPrincipal || 0) + toPrincipal);
+        remaining = round2(remaining - toPrincipal);
+        paid = round2(paid + toPrincipal);
+    }
+    // 还款后再次累积(本金变了,后续利息按新本金算)
+    _accrueInterest(loan);
+    return { paid };
+}
+
+// 内部:清理已还清的借据
+function _finalizeRepay(loanObjs) {
+    Storage.set(Storage.KEY_LOANS, State.loans);
+    State.loans = State.loans.filter(l => !((l.repaidPrincipal || 0) >= l.principal && calcDebt(l) <= 0));
+    Storage.set(Storage.KEY_LOANS, State.loans);
+}
+
+// ============================================
+// 七、逾期系统
+// ============================================
+let overdueItems = []; // 当前显示的逾期条目(电脑版漫游弹球 / 手机版四角固定)
+const MAX_OVERDUE_ITEMS = 4; // 最多同时显示 4 条
+let overdueAnimRunning = false;
+
+// 手机版四角固定位置(TL/TR/BL/BR),按添加顺序分配
+const MOBILE_POSITIONS = [
+    { top: '6px',    left: '6px',  align: 'left'   }, // 左上
+    { top: '6px',    right: '6px', align: 'right'  }, // 右上
+    { bottom: '6px', left: '6px',  align: 'left'   }, // 左下
+    { bottom: '6px', right: '6px', align: 'right'  }  // 右下
+];
+
+function isMobile() { return window.innerWidth < 600; }
+
+function hasOverdue() {
+    return State.loans.some(l => calcDebt(l) > State.balance && calcDebt(l) > 0);
+}
+
+// 计算"危险区"(刮卡区 + 操作按钮区)的 bounding rect,催债文字不可进入
+function getDangerZone() {
+    const scratch = document.querySelector('.scratch-wrap');
+    const bottom = document.querySelector('.bottom-bar');
+    if (!scratch || !bottom) return { left: 0, top: 0, right: 0, bottom: 0 };
+    const s = scratch.getBoundingClientRect();
+    const b = bottom.getBoundingClientRect();
+    return {
+        left:   Math.min(s.left, b.left),
+        right:  Math.max(s.right, b.right),
+        top:    s.top,
+        bottom: b.bottom
+    };
+}
+
+// 添加一条催债文字
+// 电脑版(≥600px):弹球式漫游 + 差异化震动,不进入危险区
+// 手机版(<600px):四角固定 + 仅震动,不移动
+function addOverdueItem() {
+    if (!hasOverdue()) { clearOverdueItems(); return; }
+    if (overdueItems.length >= MAX_OVERDUE_ITEMS) return; // 数量上限,避免头晕
+    const text = pick(OVERDUE_LINES);
+    const shakeType = pick(['fast', 'slow', 'intermittent']);
+    const id = 'ov_' + Date.now() + '_' + rand(9999);
+    const wrap = document.createElement('div');
+    wrap.className = 'overdue-item-wrap';
+    wrap.id = id;
+
+    const inner = document.createElement('div');
+    inner.className = 'overdue-item overdue-shake-' + shakeType;
+    inner.textContent = text;
+    wrap.appendChild(inner);
+
+    if (isMobile()) {
+        // ===== 手机版:四角固定,不移动 =====
+        const pos = MOBILE_POSITIONS[overdueItems.length % MOBILE_POSITIONS.length];
+        wrap.classList.add('mobile-fixed');
+        if (pos.top)    wrap.style.top    = pos.top;
+        if (pos.bottom) wrap.style.bottom = pos.bottom;
+        if (pos.left)   wrap.style.left   = pos.left;
+        if (pos.right)  wrap.style.right  = pos.right;
+        if (pos.align === 'right') inner.style.textAlign = 'right';
+        document.getElementById('overdueLayer').appendChild(wrap);
+        overdueItems.push({ text, id, shakeType, element: wrap, mobile: true });
+        return; // 不进入 RAF 动画
+    }
+
+    // ===== 电脑版:弹球式漫游 =====
+    // 速度:0.6-1.3 px/frame,约 36-78 px/s @ 60fps(适中,能看清字)
+    const speed = 0.6 + Math.random() * 0.7;
+    const angle = Math.random() * Math.PI * 2;
+    const vx = Math.cos(angle) * speed;
+    const vy = Math.sin(angle) * speed;
+
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const dz = getDangerZone();
+    const pad = 10;
+    // 随机初始位置(避开危险区,最多 30 次尝试)
+    let x = 0, y = 0, attempts = 0;
+    do {
+        x = Math.random() * Math.max(20, vw - 200);
+        y = Math.random() * Math.max(20, vh - 80);
+        attempts++;
+    } while (
+        attempts < 30 &&
+        (x + 200 > dz.left - pad && x < dz.right + pad &&
+         y + 50  > dz.top - pad  && y < dz.bottom + pad)
+    );
+
+    wrap.style.transform = `translate(${x}px, ${y}px)`;
+    document.getElementById('overdueLayer').appendChild(wrap);
+
+    const width = wrap.offsetWidth || 200;
+    const height = wrap.offsetHeight || 40;
+
+    overdueItems.push({
+        text, id, shakeType,
+        x, y, vx, vy,
+        width, height,
+        element: wrap,
+        mobile: false
+    });
+
+    if (!overdueAnimRunning) {
+        overdueAnimRunning = true;
+        requestAnimationFrame(animateOverdue);
+    }
+}
+
+// 清除所有催债文字(逾期已解除时调用)
+function clearOverdueItems() {
+    overdueItems.forEach(item => {
+        if (item.element && item.element.parentNode) {
+            item.element.parentNode.removeChild(item.element);
+        }
+    });
+    overdueItems.length = 0;
+    overdueAnimRunning = false;
+}
+
+// 兼容 refreshAll 的入口:只检查是否需要清空(逾期解除时)
+function renderOverdue() {
+    if (!hasOverdue() && overdueItems.length > 0) {
+        clearOverdueItems();
+    }
+}
+
+// 弹球动画主循环:每帧更新位置,处理视口边缘 + 危险区反弹
+function animateOverdue() {
+    if (!overdueAnimRunning) return;
+    if (overdueItems.length === 0) {
+        overdueAnimRunning = false;
+        return;
+    }
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const dz = getDangerZone();
+    const pad = 8;
+
+    overdueItems.forEach(item => {
+        if (item.mobile) return; // 手机版固定不移动,跳过位置计算
+        const w = item.width, h = item.height;
+        let nextX = item.x + item.vx;
+        let nextY = item.y + item.vy;
+
+        // 视口边缘反弹
+        if (nextX < 0)          { nextX = 0;          item.vx = Math.abs(item.vx); }
+        if (nextX + w > vw)     { nextX = vw - w;     item.vx = -Math.abs(item.vx); }
+        if (nextY < 0)          { nextY = 0;          item.vy = Math.abs(item.vy); }
+        if (nextY + h > vh)     { nextY = vh - h;     item.vy = -Math.abs(item.vy); }
+
+        // 危险区(刮卡区+按钮区)反弹
+        const dLeft   = dz.left - pad;
+        const dRight  = dz.right + pad;
+        const dTop    = dz.top - pad;
+        const dBottom = dz.bottom + pad;
+        const nextRight  = nextX + w;
+        const nextBottom = nextY + h;
+        const overlaps = (nextX < dRight && nextRight > dLeft && nextY < dBottom && nextBottom > dTop);
+
+        if (overlaps) {
+            // 用上一帧位置判断从哪个方向进入
+            const wasLeft  = (item.x + w) <= dLeft;
+            const wasRight = item.x >= dRight;
+            const wasAbove = (item.y + h) <= dTop;
+            const wasBelow = item.y >= dBottom;
+
+            if (wasLeft)        { nextX = dLeft - w - 1;  item.vx = -Math.abs(item.vx); }
+            else if (wasRight)  { nextX = dRight + 1;      item.vx =  Math.abs(item.vx); }
+            else if (wasAbove)  { nextY = dTop - h - 1;   item.vy = -Math.abs(item.vy); }
+            else if (wasBelow)  { nextY = dBottom + 1;     item.vy =  Math.abs(item.vy); }
+            else {
+                // 已在内部,按最小重叠方向弹出
+                const oL = nextRight - dLeft;
+                const oR = dRight - nextX;
+                const oT = nextBottom - dTop;
+                const oB = dBottom - nextY;
+                const m = Math.min(oL, oR, oT, oB);
+                if      (m === oL) { nextX = dLeft - w - 1;  item.vx = -Math.abs(item.vx); }
+                else if (m === oR) { nextX = dRight + 1;     item.vx =  Math.abs(item.vx); }
+                else if (m === oT) { nextY = dTop - h - 1;   item.vy = -Math.abs(item.vy); }
+                else               { nextY = dBottom + 1;     item.vy =  Math.abs(item.vy); }
+            }
+        }
+
+        item.x = nextX;
+        item.y = nextY;
+        item.element.style.transform = `translate(${nextX}px, ${nextY}px)`;
+    });
+
+    requestAnimationFrame(animateOverdue);
+}
+
+// ============================================
+// 八、UI 渲染
+// ============================================
+function renderLuckyCode() {
+    const box = document.getElementById('luckyCode');
+    if (!box) return; // 幸运码已内嵌每组,无全局元素
+    box.innerHTML = '';
+    State.luckyCode.forEach(d => {
+        const el = document.createElement('div');
+        el.className = 'lucky-digit';
+        el.textContent = d;
+        box.appendChild(el);
+    });
+}
+
+function renderGroups() {
+    const colLeft = document.getElementById('colLeft');
+    colLeft.innerHTML = '';
+    State.groups.forEach((g, idx) => {
+        const groupEl = document.createElement('div');
+        groupEl.className = 'group';
+        groupEl.dataset.group = idx;
+        // 组号
+        const label = document.createElement('div');
+        label.className = 'group-label';
+        label.textContent = '第' + (idx+1) + '组';
+        groupEl.appendChild(label);
+        // 我的码6格(可刮)
+        const mineCellsEl = document.createElement('div');
+        mineCellsEl.className = 'mine-cells-wrap';
+        for (let i = 0; i < 6; i++) {
+            const cell = document.createElement('div');
+            cell.className = 'cell';
+            cell.dataset.group = idx;
+            cell.dataset.pos = i;
+            cell.innerHTML = '<div class="cell-num">' + g.cells[i] + '</div>';
+            mineCellsEl.appendChild(cell);
+        }
+        groupEl.appendChild(mineCellsEl);
+        // 奖项实时显示
+        const prizeEl = document.createElement('div');
+        prizeEl.className = 'group-prize';
+        prizeEl.style.color = '#888';
+        prizeEl.textContent = '未揭晓';
+        groupEl.appendChild(prizeEl);
+        colLeft.appendChild(groupEl);
+        // 给"我的码"6格覆盖canvas(6格×40 + 5gap×8 = 280, 高48)
+        const canvas = document.createElement('canvas');
+        canvas.className = 'group-scratch-canvas';
+        canvas.width = 280;
+        canvas.height = 48;
+        mineCellsEl.appendChild(canvas);
+        initGroupScratch(groupEl, canvas, mineCellsEl, idx);
+    });
+}
+
+function updateBalanceUI() {
+    document.getElementById('balanceVal').textContent = fmt2(State.balance);
+    // 本局已得分(所有已点对格子的边际分总和,即时已到账)
+    const gained = State.groups.reduce((sum, g) => sum + (g.addedToBalance || 0), 0);
+    document.getElementById('totalTip').textContent = '本局已得: +' + fmt2(gained);
+    // 今日免费提示
+    const isTodayFree = (State.freeDate === todayStr() && !State.freeUsed);
+    document.getElementById('freeTip').textContent = isTodayFree ? '📅 今日首抽免费 ✔' : (State.freeDate === todayStr() && State.freeUsed ? '今日首抽已用' : '📅 今日首抽免费 ✔');
+}
+
+function updateProgress() {
+    const total = State.groups.length * 6;
+    const revealed = State.groups.reduce((sum, g) => sum + g.revealed.filter(r => r).length, 0);
+    const pct = Math.round(revealed / total * 100);
+    document.getElementById('progressFill').style.width = pct + '%';
+    document.getElementById('progressText').textContent = pct + '%';
+}
+
+// 更新某组组头显示:作废或按当前确认数显示档位
+function updateGroupDisplay(groupIdx) {
+    const groups = document.querySelectorAll('.group');
+    const groupEl = groups[groupIdx];
+    if (!groupEl) return;
+    const g = State.groups[groupIdx];
+    const head = groupEl.querySelector('.group-prize');
+    if (!head) return;
+    if (!g.revealed[0]) {
+        head.textContent = '未揭晓';
+        head.style.color = '#888';
+        return;
+    }
+    if (g.voided) {
+        head.textContent = '❌ 点错作废';
+        head.style.color = '#ff4444';
+        return;
+    }
+    const prize = confirmedCountToPrize(g.confirmedCount);
+    const total = PRIZE_TOTAL[prize];
+    head.textContent = '已确认' + g.confirmedCount + '个 → ' + PRIZE_NAME[prize] + (total > 0 ? ' (+' + total + ')' : '');
+    head.style.color = prize === 'first' ? '#ffd700' : (prize === 'second' ? '#ff8800' : (prize === 'third' ? '#6bcf7f' : (prize === 'consolation' ? '#4a90e2' : '#888')));
+}
+
+function refreshAll() {
+    updateBalanceUI();
+    updateProgress();
+    renderOverdue();
+    renderLoanPanel();
+    updateRecords();
+}
+
+// ============================================
+// 八又二分之一、永久记录更新
+// ============================================
+function fmtDuration(ms) {
+    if (!ms || ms < 0) return '0小时';
+    const hours = Math.floor(ms / 3600000);
+    const days = Math.floor(hours / 24);
+    if (days >= 1) return days + '天' + (hours % 24) + '小时';
+    return hours + '小时' + Math.floor((ms % 3600000) / 60000) + '分';
+}
+
+function updateRecords() {
+    // 当前总负债(两位小数)
+    const totalDebt = round2(State.loans.reduce((s, l) => s + calcDebt(l), 0));
+    if (totalDebt > State.maxDebt) {
+        State.maxDebt = totalDebt;
+        Storage.set(Storage.KEY_MAX_DEBT, State.maxDebt);
+    }
+    // 每笔贷款的逾期时长:debt > balance 视为逾期,记录 overdueStart
+    let curMaxOverdueMs = 0;
+    const now = Date.now();
+    State.loans.forEach(l => {
+        const debt = calcDebt(l);
+        const overdue = debt > State.balance && debt > 0;
+        if (overdue) {
+            if (!l.overdueStart) l.overdueStart = now;
+            const dur = now - l.overdueStart;
+            if (dur > curMaxOverdueMs) curMaxOverdueMs = dur;
+        } else {
+            // 不逾期时清掉起点(下次再逾期重新计)
+            l.overdueStart = null;
+        }
+    });
+    if (State.loans.length > 0) Storage.set(Storage.KEY_LOANS, State.loans);
+    if (curMaxOverdueMs > State.maxOverdueMs) {
+        State.maxOverdueMs = curMaxOverdueMs;
+        Storage.set(Storage.KEY_MAX_OVERDUE_MS, State.maxOverdueMs);
+    }
+    // 渲染
+    const elDebt = document.getElementById('recMaxDebt');
+    const elCnt = document.getElementById('recLoanCount');
+    const elOv = document.getElementById('recMaxOverdue');
+    if (elDebt) elDebt.textContent = fmt2(State.maxDebt);
+    if (elCnt) elCnt.textContent = State.loanCount;
+    if (elOv) elOv.textContent = fmtDuration(State.maxOverdueMs);
+}
+
+// ============================================
+// 九、刮卡 Canvas 逻辑
+// ============================================
+function initGroupScratch(groupEl, canvas, cellsEl, groupIdx) {
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    // 绘制刮层(银色渐变,横向覆盖整条)
+    const grad = ctx.createLinearGradient(0, 0, W, H);
+    grad.addColorStop(0, '#c0c0c0');
+    grad.addColorStop(0.5, '#8a8a8a');
+    grad.addColorStop(1, '#a0a0a0');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+    // 提示文字
+    ctx.fillStyle = 'rgba(80,80,80,.5)';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('刮开整条 →', W/2, H/2 + 6);
+
+    let isDown = false;
+    let lastPos = null;
+
+    const getPos = (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const t = e.touches ? e.touches[0] : e;
+        return { x: t.clientX - rect.left, y: t.clientY - rect.top };
+    };
+
+    const scratch = (e) => {
+        if (!isDown) return;
+        e.preventDefault();
+        const p = getPos(e);
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.lineWidth = 26;  // 粗一点,方便整条刮除
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        if (lastPos) { ctx.moveTo(lastPos.x, lastPos.y); ctx.lineTo(p.x, p.y); ctx.stroke(); }
+        else { ctx.arc(p.x, p.y, 13, 0, Math.PI*2); ctx.fill(); }
+        lastPos = p;
+    };
+
+    let revealChecked = false;
+    const checkReveal = () => {
+        if (revealChecked) return;
+        const img = ctx.getImageData(0, 0, W, H);
+        let cleared = 0;
+        for (let i = 3; i < img.data.length; i += 4) { if (img.data[i] < 50) cleared++; }
+        const total = W * H;
+        if (cleared / total > 0.5) {
+            revealChecked = true;
+            groupEl.classList.add('revealed');
+            // 整组揭示:6格全标记为已揭示,玩家可点击格子确认
+            const g = State.groups[groupIdx];
+            for (let i = 0; i < 6; i++) g.revealed[i] = true;
+            updateProgress();
+            updateGroupDisplay(groupIdx);
+        }
+    };
+
+    const onDown = (e) => {
+        isDown = true; lastPos = null; revealChecked = false;
+        AudioFX.startScratch();
+        scratch(e);
+    };
+    const onMove = (e) => { if (isDown) { scratch(e); checkReveal(); } };
+    const onUp = () => { if (isDown) { isDown = false; AudioFX.stopScratch(); checkReveal(); } };
+
+    canvas.addEventListener('mousedown', onDown);
+    canvas.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    canvas.addEventListener('touchstart', onDown);
+    canvas.addEventListener('touchmove', onMove);
+    window.addEventListener('touchend', onUp);
+
+    // 整组揭示后,点击格子确认:点对加边际分+叮声,点错整组作废(已加分不退)
+    cellsEl.querySelectorAll('.cell').forEach(cell => {
+        const pos = parseInt(cell.dataset.pos);
+        cell.addEventListener('click', () => {
+            const g = State.groups[groupIdx];
+            if (!groupEl.classList.contains('revealed')) return; // 未刮开
+            if (g.voided) return;                                 // 已作废
+            if (g.confirmed[pos]) return;                         // 已确认该格
+            if (g.clickedWrong && g.clickedWrong[pos]) return;   // 已点错过该格
+            // 点对:加边际分(新档位-旧档位)
+            if (g.cells[pos] === State.luckyCode[pos]) {
+                const oldPrize = confirmedCountToPrize(g.confirmedCount);
+                g.confirmed[pos] = true;
+                g.confirmedCount++;
+                const newPrize = confirmedCountToPrize(g.confirmedCount);
+                const marginal = round2(PRIZE_TOTAL[newPrize] - PRIZE_TOTAL[oldPrize]);
+                g.addedToBalance = round2((g.addedToBalance || 0) + marginal);
+                if (marginal > 0) {
+                    State.balance = round2(State.balance + marginal);
+                    Storage.set(Storage.KEY_BALANCE, State.balance);
+                    showFloatPlus('+' + fmt2(marginal), false);
+                }
+                cell.classList.add('correct-confirmed');
+                AudioFX.playDing();
+                updateGroupDisplay(groupIdx);
+                updateBalanceUI();
+                // 达到新档位时触发对应特效+音效
+                if (marginal > 0) {
+                    triggerPrizeFX(newPrize, groupIdx);
+                }
+            } else {
+                // 点错:整组作废,已加的分不退,后续禁点击
+                g.voided = true;
+                g.clickedWrong = g.clickedWrong || new Array(6).fill(false);
+                g.clickedWrong[pos] = true;
+                cell.classList.add('wrong-clicked');
+                groupEl.classList.add('voided');
+                AudioFX.playWrong();
+                updateGroupDisplay(groupIdx);
+                updateBalanceUI();
+            }
+        });
+    });
+}
+
+// ============================================
+// 十、特效系统
+// ============================================
+const FX = {
+    // 彩纸粒子
+    confetti(count, colors, big=false) {
+        for (let i = 0; i < count; i++) {
+            const p = document.createElement('div');
+            p.className = 'particle';
+            const w = big ? (rand(10)+6) : (rand(8)+4);
+            const h = big ? (rand(14)+8) : (rand(10)+6);
+            p.style.width = w + 'px'; p.style.height = h + 'px';
+            p.style.background = pick(colors);
+            p.style.left = (rand(window.innerWidth)) + 'px';
+            p.style.top = '-20px';
+            p.style.borderRadius = '1px';
+            p.style.transform = 'rotate(' + rand(360) + 'deg)';
+            document.body.appendChild(p);
+            const duration = 1500 + rand(1000);
+            const drift = (Math.random()-0.5) * 200;
+            const rotEnd = rand(720);
+            p.animate([
+                { transform: p.style.transform + ' translateY(0)', opacity: 1 },
+                { transform: 'rotate(' + rotEnd + 'deg) translate(' + drift + 'px, ' + (window.innerHeight + 50) + 'px)', opacity: 0 }
+            ], { duration, easing: 'cubic-bezier(.2,.6,.4,1)' }).onfinish = () => p.remove();
+        }
+    },
+    // 全屏闪光
+    flash() {
+        const f = document.getElementById('flash');
+        f.animate([{ opacity: 0 }, { opacity: 0.9 }, { opacity: 0 }], { duration: 2500 }).onfinish = () => { f.style.opacity = 0; };
+    },
+    // 屏幕晃动
+    shake() {
+        const app = document.getElementById('app');
+        app.classList.add('shake-screen');
+        setTimeout(() => app.classList.remove('shake-screen'), 500);
+    },
+    // 卡片弹跳(对某组)
+    bounce(groupIdx) {
+        const groups = document.querySelectorAll('.group');
+        if (groups[groupIdx]) {
+            groups[groupIdx].animate([
+                { transform: 'scale(1)' }, { transform: 'scale(1.15)' }, { transform: 'scale(1)' }
+            ], { duration: 600, easing: 'ease-out' });
+        }
+    },
+    // emoji动画(谢谢参与)
+    emojiAnim() {
+        const el = document.createElement('div');
+        el.className = 'emoji-anim';
+        el.textContent = '😅';
+        document.body.appendChild(el);
+        el.animate([
+            { transform: 'translate(-50%,-50%) scale(0)', opacity: 0 },
+            { transform: 'translate(-50%,-50%) scale(2.5)', opacity: 1, offset: 0.3 },
+            { transform: 'translate(-50%,-50%) scale(2.5)', opacity: 1, offset: 0.7 },
+            { transform: 'translate(-50%,-50%) scale(0)', opacity: 0 }
+        ], { duration: 1500 }).onfinish = () => el.remove();
+    },
+    // 结果文字
+    resultText(text, duration=2000) {
+        const el = document.getElementById('resultText');
+        el.textContent = text;
+        el.classList.add('show');
+        setTimeout(() => el.classList.remove('show'), duration);
+    }
+};
+
+// 触发某组奖项特效
+function triggerPrizeFX(prize, groupIdx) {
+    // 更新组头显示奖项
+    const groups = document.querySelectorAll('.group');
+    if (groups[groupIdx]) {
+        const head = groups[groupIdx].querySelector('.group-prize');
+        if (head) {
+            head.textContent = PRIZE_NAME[prize];
+            head.style.color = prize === 'first' ? '#ffd700' : (prize === 'second' ? '#ff8800' : (prize === 'third' ? '#6bcf7f' : (prize === 'consolation' ? '#4a90e2' : '#888')));
+        }
+    }
+    // 只显示奖项特效,不在此加分(加分在玩家点击确认正确格时进行)
+    if (prize === 'first') {
+        AudioFX.playBig(); AudioFX.playFirework();
+        FX.confetti(80, ['#ffd700', '#ff4444', '#ff8800', '#fff'], true);
+        FX.flash();
+        FX.bounce(groupIdx);
+        FX.resultText(PRIZE_NAME.first, 2500);
+    } else if (prize === 'second') {
+        AudioFX.playBig();
+        FX.confetti(50, ['#ffd700', '#ff4444', '#ff8800'], true);
+        FX.shake();
+        FX.resultText(PRIZE_NAME.second, 2000);
+    } else if (prize === 'third') {
+        AudioFX.playSmall();
+        FX.confetti(30, ['#ffd700', '#ff6b6b', '#6bcf7f', '#4a90e2', '#fff']);
+        FX.resultText(PRIZE_NAME.third, 1500);
+    } else if (prize === 'consolation') {
+        AudioFX.playSmall();
+        FX.resultText(PRIZE_NAME.consolation, 1500);
+    } else {
+        AudioFX.playThanks();
+        FX.emojiAnim();
+    }
+}
+
+// 浮动加分提示
+function showFloatPlus(text, isRed=false) {
+    const el = document.createElement('div');
+    el.className = 'float-plus' + (isRed ? ' red' : '');
+    el.textContent = text;
+    el.style.left = (rand(window.innerWidth - 100)) + 'px';
+    el.style.top = (rand(200) + 80) + 'px';
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 1000);
+}
+
+// ============================================
+// 十一、弹窗
+// ============================================
+function showModal(text, onYes=null, onNo=null) {
+    const modal = document.getElementById('modal');
+    document.getElementById('modalText').textContent = text;
+    const actions = document.getElementById('modalActions');
+    actions.innerHTML = '';
+    if (onYes || onNo) {
+        if (onYes) { const b = document.createElement('button'); b.className='yes'; b.textContent='确定'; b.onclick=()=>{modal.classList.remove('show'); onYes();}; actions.appendChild(b); }
+        if (onNo) { const b = document.createElement('button'); b.className='no'; b.textContent='取消'; b.onclick=()=>{modal.classList.remove('show'); onNo();}; actions.appendChild(b); }
+        if (!onYes && !onNo) { const b = document.createElement('button'); b.className='no'; b.textContent='关闭'; b.onclick=()=>modal.classList.remove('show'); actions.appendChild(b); }
+    } else {
+        const b = document.createElement('button'); b.className='no'; b.textContent='关闭'; b.onclick=()=>modal.classList.remove('show'); actions.appendChild(b);
+    }
+    modal.classList.add('show');
+}
+
+// 金额选择弹窗
+function showAmountPrompt(title, amounts, onConfirm, pitchLine=null) {
+    const modal = document.getElementById('modal');
+    const box = modal.querySelector('.modal-box');
+    document.getElementById('modalText').innerHTML = title + (pitchLine ? '<br><br><i style="font-size:14px;color:#ff8800">' + pitchLine + '</i>' : '');
+    const actions = document.getElementById('modalActions');
+    actions.innerHTML = '';
+    // 去重
+    const unique = [...new Set(amounts)];
+    unique.forEach(amt => {
+        const b = document.createElement('button');
+        b.className='yes'; b.textContent='借 ' + amt;
+        b.onclick = () => { modal.classList.remove('show'); onConfirm(amt); };
+        actions.appendChild(b);
+    });
+    const close = document.createElement('button');
+    close.className='no'; close.textContent='取消';
+    close.onclick = () => modal.classList.remove('show');
+    actions.appendChild(close);
+    modal.classList.add('show');
+}
+
+// ============================================
+// 十二、贷款面板渲染(按 kind 拆分,带 tab 切换)
+// ============================================
+let currentLoanKind = 'low';
+
+function openLoanPanel(kind) {
+    currentLoanKind = kind || 'low';
+    document.getElementById('loanPanel').classList.add('show');
+    renderLoanPanel();
+}
+
+function renderLoanPanel() {
+    const content = document.getElementById('loanContent');
+    if (currentLoanKind === 'low') {
+        content.innerHTML = '<div class="loan-title">💰 低利贷</div>' + renderLowLoanPanel() +
+            '<button class="loan-close" onclick="document.getElementById(\'loanPanel\').classList.remove(\'show\')">关闭</button>';
+    } else {
+        content.innerHTML = '<div class="loan-title">🔥 闪电贷</div>' + renderHighLoanPanel() +
+            '<button class="loan-close" onclick="document.getElementById(\'loanPanel\').classList.remove(\'show\')">关闭</button>';
+    }
+}
+
+// 渲染低利贷页
+function renderLowLoanPanel() {
+    const lowUnlocked = State.balance >= 1000;
+    const lowMax = lowUnlocked ? round2(Math.min(300, State.balance * 1.5)) : 0;
+    let html = '';
+    // 借入卡片
+    html += '<div class="loan-section">';
+    html += '<div class="loan-name">低利贷</div>';
+    html += '<div class="loan-rate">利率: 15%/小时</div>';
+    html += '<div class="loan-amount">可借额度: ' + (lowUnlocked ? fmt2(lowMax) : '需余额≥1000解锁') + '</div>';
+    if (lowUnlocked) {
+        html += '<div class="loan-actions">';
+        [50, 100, lowMax].forEach(a => { if (a <= lowMax) html += '<button onclick="borrowLow(' + a + ')">借' + a + '</button>'; });
+        html += '</div>';
+        // 自定义输入(允许两位小数)
+        html += '<div class="loan-input-row">';
+        html += '<input type="number" class="loan-input" id="lowBorrowInput" placeholder="自定义金额(可两位小数)" step="0.01" min="0.01" max="' + lowMax + '">';
+        html += '<button class="borrow" onclick="customBorrowFromInput(\'low\', 0, \'lowBorrowInput\', ' + lowMax + ')">借入</button>';
+        html += '</div>';
+    } else {
+        html += '<div class="loan-actions"><button disabled>未解锁</button></div>';
+    }
+    html += '</div>';
+    // 已有低利贷列表
+    const lowLoans = State.loans.map((l, i) => ({l, i})).filter(o => o.l.kind === 'low');
+    if (lowLoans.length > 0) {
+        html += '<div style="margin-top:12px;font-size:14px;font-weight:bold;color:#ffd700;">📋 当前低利贷(' + lowLoans.length + '笔)</div>';
+        lowLoans.forEach(({l, i}) => {
+            const debt = calcDebt(l);
+            html += '<div class="loan-section">';
+            html += '<div class="loan-name">低利贷 ' + l.id + '</div>';
+            html += '<div class="loan-rate">本金: ' + fmt2(l.principal) + ' · 已还本金: ' + fmt2(l.repaidPrincipal||0) + '</div>';
+            html += '<div class="loan-rate">利率: 15%/小时</div>';
+            html += '<div class="loan-debt">当前应还: ' + fmt2(debt) + (debt > State.balance ? ' ⚠️逾期' : '') + '</div>';
+            html += '<div class="loan-actions"><button class="repay" onclick="repayLoan(' + i + ')">全部还清</button></div>';
+            html += '<div class="loan-input-row">';
+            html += '<input type="number" class="loan-input" id="lowRepayInput' + i + '" placeholder="自定义还款(可两位小数)" step="0.01" min="0.01" max="' + debt + '">';
+            html += '<button class="repay" onclick="customRepayFromInput(' + i + ', \'lowRepayInput' + i + '\', ' + debt + ')">还款</button>';
+            html += '</div>';
+            html += '</div>';
+        });
+    }
+    return html;
+}
+
+// 渲染闪电贷页
+function renderHighLoanPanel() {
+    const highMax = calcHighLoanAmount(State.balance);
+    let html = '';
+    // 借入新公司入口
+    html += '<div class="loan-section high-sec">';
+    html += '<div class="loan-name fire">🔥 闪电贷（推荐）</div>';
+    html += '<div class="loan-rate">初始利率: 15%/小时 · <span style="font-size:9px">每小时+5%</span></div>';
+    html += '<div class="loan-amount">每家公司可借额度: ' + fmt2(highMax) + ' (独立享有)</div>';
+    html += '<div class="loan-actions">';
+    [100, 500, highMax].forEach(a => { if (a <= highMax && a > 0) html += '<button onclick="borrowHigh(' + a + ')">借' + a + '</button>'; });
+    html += '</div>';
+    // 自定义金额借入新公司(允许两位小数)
+    html += '<div class="loan-input-row">';
+    html += '<input type="number" class="loan-input" id="highBorrowInput" placeholder="自定义金额(随机新公司,可两位小数)" step="0.01" min="0.01" max="' + highMax + '">';
+    html += '<button class="borrow" onclick="customBorrowHighNewFromInput(\'highBorrowInput\', ' + highMax + ')">借入</button>';
+    html += '</div>';
+    html += '</div>';
+
+    // 按 companyNo 分组
+    const highLoans = State.loans.filter(l => l.kind === 'high');
+    if (highLoans.length === 0) {
+        html += '<div style="text-align:center;color:#aaa;padding:20px;font-size:14px;">暂无借款</div>';
+        return html;
+    }
+    const companyMap = {};
+    highLoans.forEach(l => {
+        if (!companyMap[l.companyNo]) companyMap[l.companyNo] = [];
+        companyMap[l.companyNo].push(l);
+    });
+    html += '<div style="margin-top:12px;font-size:14px;font-weight:bold;color:#ff8800;">📋 当前公司(' + Object.keys(companyMap).length + '家)</div>';
+    Object.keys(companyMap).forEach(cno => {
+        const loans = companyMap[cno].map(l => ({l, i: State.loans.indexOf(l)}));
+        const totalDebt = round2(loans.reduce((s, o) => s + calcDebt(o.l), 0));
+        const info = State.highLoanCompanies[cno] || { name: '信誉贷款公司#' + cno, intro: '' };
+        // 加权平均利率(按剩余本金)
+        let wsum = 0, principalSum = 0;
+        loans.forEach(o => {
+            const rp = Math.max(0, o.l.principal - (o.l.repaidPrincipal || 0));
+            wsum += calcHighRate(o.l) * rp;
+            principalSum += rp;
+        });
+        const wRate = principalSum > 0 ? wsum / principalSum : calcHighRate(loans[0].l);
+        html += '<div class="company-card">';
+        html += '<div class="company-head">';
+        html += '<span class="company-name">🔥 ' + info.name + ' #' + cno + '</span>';
+        html += '<span class="company-debt">总欠款: ' + fmt2(totalDebt) + (totalDebt > State.balance ? ' ⚠️逾期' : '') + '</span>';
+        html += '</div>';
+        if (info.intro) html += '<div class="company-intro">' + info.intro + '</div>';
+        html += '<div class="loan-rate">加权利率: ' + Math.round(wRate*100) + '%/小时 · 借据数: ' + loans.length + '</div>';
+        // 各借据详情(每条借据独立的单笔还款输入框)
+        loans.forEach(({l, i}) => {
+            const debt = calcDebt(l);
+            html += '<div class="loan-sub-item">';
+            html += '<div>编号 ' + l.id + ' · 本金: ' + fmt2(l.principal) + ' · 已还本金: ' + fmt2(l.repaidPrincipal||0) + '</div>';
+            html += '<div style="color:#ff6b6b;margin-top:2px;">利率: ' + Math.round(calcHighRate(l)*100) + '%/小时↑ · 应还: ' + fmt2(debt) + '</div>';
+            html += '<div class="loan-input-row" style="margin-top:6px;">';
+            html += '<input type="number" class="loan-input" id="highRepayInput' + i + '" placeholder="单笔还款(可两位小数)" step="0.01" min="0.01" max="' + debt + '">';
+            html += '<button class="repay" onclick="customRepayFromInput(' + i + ', \'highRepayInput' + i + '\', ' + debt + ')">还款</button>';
+            html += '</div>';
+            html += '</div>';
+        });
+        html += '</div>';
+    });
+    return html;
+}
+
+// 从输入框读取并执行自定义借入(允许两位小数)
+function customBorrowFromInput(kind, companyNo, inputId, maxAmt) {
+    const el = document.getElementById(inputId);
+    if (!el) return;
+    const v = parseFloat(el.value);
+    if (!Number.isFinite(v) || v <= 0) { showModal('请输入正数金额(最多两位小数)!'); return; }
+    customBorrow(kind, companyNo, v, maxAmt);
+    // 借款成功后刷新面板
+    if (document.getElementById('loanPanel').classList.contains('show')) renderLoanPanel();
+}
+
+// 从输入框读取并执行"新公司借入"(随机分配公司名,允许两位小数)
+function customBorrowHighNewFromInput(inputId, maxAmt) {
+    const el = document.getElementById(inputId);
+    if (!el) return;
+    const v = parseFloat(el.value);
+    if (!Number.isFinite(v) || v <= 0) { showModal('请输入正数金额(最多两位小数)!'); return; }
+    if (v > maxAmt) { showModal('超过可借额度(' + fmt2(maxAmt) + ')!'); return; }
+    borrowHigh(v); // borrowHigh 内部会自增 companyNo 并分配随机公司名
+}
+
+// 从输入框读取并执行自定义还款(单笔借据,允许两位小数)
+function customRepayFromInput(loanIdx, inputId, debt) {
+    const el = document.getElementById(inputId);
+    if (!el) return;
+    const v = parseFloat(el.value);
+    if (!Number.isFinite(v) || v <= 0) { showModal('请输入正数金额(最多两位小数)!'); return; }
+    repayLoan(loanIdx, v);
+    if (document.getElementById('loanPanel').classList.contains('show')) renderLoanPanel();
+}
+
+// ============================================
+// 十二又二分之一、催债通知 & 借款引导
+// ============================================
+// 引导借高利贷弹窗(开局/再玩时余额不足直接弹)
+function showHighLoanGuide() {
+    const highMax = calcHighLoanAmount(State.balance);
+    showModal('积分不足,继续游玩?<br>🔥 闪电贷可借额度: ' + fmt2(highMax),
+        () => { // 确定 → 打开闪电贷 tab
+            openLoanPanel('high');
+        },
+        () => {});
+}
+
+// 催债通知模块:逾期时每30分钟浏览器通知 + 界内提示
+const Notify = {
+    permission: 'default',
+    intervalId: null,
+    init() {
+        if (!('Notification' in window)) return;
+        this.permission = Notification.permission;
+        if (this.permission === 'default') {
+            try { Notification.requestPermission().then(p => { this.permission = p; }); } catch(e) {}
+        }
+        // 每30分钟检查一次
+        this.intervalId = setInterval(() => this.check(), 30 * 60 * 1000);
+        // 启动5秒后检查一次
+        setTimeout(() => this.check(), 5000);
+    },
+    check() {
+        if (!hasOverdue()) return;
+        // 找第一笔逾期贷款
+        const overdueLoan = State.loans.find(l => {
+            const d = calcDebt(l);
+            return d > State.balance && d > 0;
+        });
+        if (!overdueLoan) return;
+        const debt = calcDebt(overdueLoan);
+        const rate = overdueLoan.kind === 'high' ? calcHighRate(overdueLoan) : 0.15;
+        const hours = (Date.now() - overdueLoan.borrowAt) / 3600000;
+        const interestAccrued = round2(Math.max(0, debt - (overdueLoan.principal - (overdueLoan.repaidPrincipal||0))));
+        const msgs = [
+            '你还欠' + fmt2(debt) + '积分,逾期利率' + Math.round(rate*100) + '%,再不还钱来你家!',
+            '催债:欠款' + fmt2(debt) + ',逾期' + Math.floor(hours) + '小时,利息滚到' + fmt2(interestAccrued) + '了'
+        ];
+        const msg = pick(msgs);
+        // 浏览器通知(需授权)
+        if (this.permission === 'granted') {
+            try { new Notification('⚠️ 催债通知', { body: msg }); } catch(e) {}
+        }
+        // 无论是否授权,界内也显示一条催债
+        addOverdueItem();
+    }
+};
+
+// ============================================
+// 十三、新一局
+// ============================================
+function newRound(useFreeCheck=true) {
+    // 检查今日免费
+    let isFree = false;
+    if (useFreeCheck && State.freeDate === todayStr() && !State.freeUsed) {
+        isFree = true;
+        State.freeUsed = true;
+        Storage.set(Storage.KEY_FREE_USED, true);
+        Storage.set(Storage.KEY_FREE_DATE, State.freeDate);
+    } else {
+        // 今日首抽已用:余额不足10,直接弹窗引导借高利贷
+        if (State.balance < 10) {
+            showHighLoanGuide();
+            return false; // 新局未实际生成
+        }
+        State.balance = round2(State.balance - 10);
+        Storage.set(Storage.KEY_BALANCE, State.balance);
+    }
+    // 生成新幸运码
+    State.luckyCode = Array.from({length: 6}, () => rand(10));
+    // 全局抽奖
+    const prizes = rollAllPrizes();
+    // 构造6组(prize 仅用于构造牌面控制概率,最终结算按玩家确认数)
+    State.groups = prizes.map(prize => {
+        const built = buildCells(prize, State.luckyCode);
+        return {
+            prize,
+            cells: built.cells,
+            correctCount: built.correctCount,
+            revealed: new Array(6).fill(false),
+            confirmed: new Array(6).fill(false),
+            confirmedCount: 0,
+            voided: false,
+            clickedWrong: new Array(6).fill(false),
+            addedToBalance: 0,
+            fxB_triggered: false
+        };
+    });
+    // 重置合计
+    State.currentTotal = 0;
+    // 渲染
+    renderLuckyCode();
+    renderGroups();
+    refreshAll();
+    if (isFree) {
+        FX.resultText('🎁 今日首抽免费!', 1500);
+    }
+    // 逾期新增一条
+    addOverdueItem();
+    return true; // 新局已实际生成
+}
+
+// 点击"再来一局":已确认的加分早已入账,这里只重置新一局;新局实际生成后才播放"好运来"
+document.getElementById('replayBtn').addEventListener('click', () => {
+    const ok = newRound(true);
+    if (ok) BGM.play();
+});
+
+// ============================================
+// 十四、初始化
+// ============================================
+function init() {
+    // 加载存储
+    State.balance = Storage.get(Storage.KEY_BALANCE, 0);
+    State.freeDate = Storage.get(Storage.KEY_FREE_DATE, '');
+    State.freeUsed = Storage.get(Storage.KEY_FREE_USED, false);
+    State.loans = Storage.get(Storage.KEY_LOANS, []);
+    State.highLoanCompanies = Storage.get(Storage.KEY_HIGH_COMPANIES, {});
+    State.highLoanCompanyCount = Storage.get(Storage.KEY_HIGH_COMPANY_COUNT, 0);
+    State.maxDebt = Storage.get(Storage.KEY_MAX_DEBT, 0);
+    State.loanCount = Storage.get(Storage.KEY_LOAN_COUNT, 0);
+    State.maxOverdueMs = Storage.get(Storage.KEY_MAX_OVERDUE_MS, 0);
+    // 检测 localStorage 可用性(file:// 协议下可能受限,数据无法持久化)
+    if (!Storage.available()) {
+        console.warn('localStorage 不可用! 当前协议:', location.protocol);
+        setTimeout(() => {
+            showModal('⚠️ 检测到存储不可用\\n\\n当前可能是 file:// 协议(双击打开HTML),浏览器会限制 localStorage,数据无法持久化,刷新即丢失。\\n\\n请用 http(s):// 协议访问:\\n· 本地: python -m http.server 8765 然后访问 http://localhost:8765/scratch-card.html\\n· 在线: 部署到 GitHub Pages / Netlify / Vercel 等静态托管');
+        }, 500);
+    }
+    // 计算离线利息(按时间差,无需特殊处理,calcDebt自动算)
+    // 今日免费日期更新
+    if (State.freeDate !== todayStr()) {
+        State.freeDate = todayStr();
+        State.freeUsed = false;
+        Storage.set(Storage.KEY_FREE_DATE, State.freeDate);
+        Storage.set(Storage.KEY_FREE_USED, false);
+    }
+    // 贷款按钮(独立入口)
+    document.getElementById('btnLowLoan').addEventListener('click', () => openLoanPanel('low'));
+    document.getElementById('btnHighLoan').addEventListener('click', () => openLoanPanel('high'));
+    // 关闭面板点击外层
+    document.getElementById('loanPanel').addEventListener('click', (e) => {
+        if (e.target.id === 'loanPanel') e.target.classList.remove('show');
+    });
+    // 启动催债通知
+    Notify.init();
+    // 开始第一局
+    newRound(true);
+    refreshAll();
+}
+
+window.borrowLow = borrowLow;
+window.borrowHigh = borrowHigh;
+window.repayLoan = repayLoan;
+window.customBorrow = customBorrow;
+window.customBorrowFromInput = customBorrowFromInput;
+window.customBorrowHighNewFromInput = customBorrowHighNewFromInput;
+window.customRepayFromInput = customRepayFromInput;
+window.openLoanPanel = openLoanPanel;
+
+// ============================================
+// 自定义背景音乐导入
+// ============================================
+function openMusicPanel() {
+    document.getElementById('musicPanel').classList.add('show');
+    refreshMusicFileName();
+}
+
+function refreshMusicFileName() {
+    const el = document.getElementById('musicFileName');
+    if (!el) return;
+    if (BGM.audio && BGM.fileName) {
+        el.textContent = BGM.fileName;
+        el.classList.remove('empty');
+    } else {
+        el.textContent = '未导入';
+        el.classList.add('empty');
+    }
+}
+
+function clearMusic() {
+    BGM.clear();
+    refreshMusicFileName();
+    // 清空 file input,允许再次选择同一文件
+    const inp = document.getElementById('importMusicInput');
+    if (inp) inp.value = '';
+}
+
+// 监听文件选择
+document.getElementById('importMusicInput').addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    // 简单校验类型
+    if (!file.type.startsWith('audio/') && !/\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(file.name)) {
+        showModal('请选择音频文件(mp3/wav/ogg 等)');
+        return;
+    }
+    const ok = BGM.loadFromFile(file);
+    if (ok) {
+        refreshMusicFileName();
+        showModal('音乐导入成功!点击"再来一局"后将播放。');
+    } else {
+        showModal('音频加载失败,请尝试其他文件');
+    }
+});
+
+// 点击遮罩关闭弹窗
+document.getElementById('musicPanel').addEventListener('click', (e) => {
+    if (e.target.id === 'musicPanel') e.target.classList.remove('show');
+});
+
+window.openMusicPanel = openMusicPanel;
+window.clearMusic = clearMusic;
+window.refreshMusicFileName = refreshMusicFileName;
+window.BGM = BGM;
+
+init();
+</script>
+</body>
+</html>
