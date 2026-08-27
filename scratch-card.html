@@ -69,6 +69,23 @@ body { zoom: 0.9; }
 .replay-btn { background: linear-gradient(135deg, #ffd700, #ff9900); color: #1a0b2e; border: none; padding: 12px 36px; font-size: 16px; font-weight: bold; border-radius: 30px; cursor: pointer; box-shadow: 0 4px 15px rgba(255,215,0,.4); transition: transform .15s; }
 .replay-btn:hover { transform: scale(1.05); }
 .replay-btn:disabled { opacity: .5; cursor: not-allowed; }
+.scratch-all-row { flex: 1 0 100%; text-align: right; margin-top: -16px; }
+.scratch-all-btn { background: linear-gradient(135deg, #6a5acd, #9b6fff); color: #fff; border: none; padding: 8px 18px; font-size: 13px; font-weight: bold; border-radius: 8px; cursor: pointer; box-shadow: 0 4px 15px rgba(106,90,205,.4); transition: transform .15s; }
+.scratch-all-btn:hover { transform: scale(1.05); }
+.scratch-all-btn:disabled { opacity: .5; cursor: not-allowed; }
+
+/* ===== 手机版:6组刮卡改 2列×3行,减少纵向高度 ===== */
+@media (max-width: 600px) {
+    .scratch-col { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .group { flex-direction: column; align-items: stretch; gap: 4px; padding: 6px 6px; }
+    .group-label { width: auto; text-align: center; font-size: 11px; }
+    .mine-cells-wrap { justify-content: center; gap: 3px; }
+    .cell { width: 30px; height: 36px; }
+    .cell-num { font-size: 18px; }
+    .group-prize { margin-left: 0; text-align: center; min-width: 0; font-size: 11px; }
+    .lucky-digit { width: 30px; height: 36px; font-size: 20px; }
+    .lucky-code { gap: 4px; }
+}
 
 /* ===== 逾期层 ===== */
 .overdue-layer { position: fixed; inset: 0; z-index: 50; pointer-events: none; overflow: hidden; }
@@ -204,6 +221,9 @@ body { zoom: 0.9; }
             <button class="loan-btn low" id="btnLowLoan">低利贷</button>
             <button class="loan-btn high" id="btnHighLoan">🔥 闪电贷</button>
         </div>
+        <div class="scratch-all-row">
+            <button class="scratch-all-btn" id="scratchAllBtn">一键刮（3积分）</button>
+        </div>
     </div>
 
     <!-- 本期幸运码(固定顶部,只显示一次) -->
@@ -293,66 +313,142 @@ body { zoom: 0.9; }
 // ============================================
 // 一、Storage 封装
 // ============================================
+/**
+ * Storage - 本地存档管理器
+ *
+ * 包装 localStorage,负责所有数据的持久化(刷新不丢失)。
+ * 所有 key 都用 'scratch_' 前缀,避免和其他网页冲突。
+ *
+ * 注意:file:// 协议下 localStorage 可能被浏览器限制,
+ * 用 http(s):// 打开才能正常存档(部署到 GitHub Pages 即可)。
+ */
 const Storage = {
-    KEY_BALANCE: 'scratch_balance',
-    KEY_FREE_DATE: 'scratch_free_date',
-    KEY_FREE_USED: 'scratch_free_used',
-    KEY_LOANS: 'scratch_loans',
-    KEY_MAX_DEBT: 'scratch_max_debt',
-    KEY_LOAN_COUNT: 'scratch_loan_count',
-    KEY_MAX_OVERDUE_MS: 'scratch_max_overdue_ms',
-    KEY_HIGH_COMPANIES: 'scratch_high_companies',
-    KEY_HIGH_COMPANY_COUNT: 'scratch_high_company_count',
+    KEY_BALANCE: 'scratch_balance',                     // 玩家余额(浮点数)
+    KEY_FREE_DATE: 'scratch_free_date',                 // 每日免费首抽的日期(YYYY-M-D 格式)
+    KEY_FREE_USED: 'scratch_free_used',                 // 今天是否已用免费首抽
+    KEY_LOANS: 'scratch_loans',                         // 所有借据数组
+    KEY_MAX_DEBT: 'scratch_max_debt',                   // 永久记录:历史最高负债
+    KEY_LOAN_COUNT: 'scratch_loan_count',               // 永久记录:累计借款次数
+    KEY_MAX_OVERDUE_MS: 'scratch_max_overdue_ms',       // 永久记录:最长逾期时长(ms)
+    KEY_HIGH_COMPANIES: 'scratch_high_companies',       // 闪电贷公司映射 {companyNo: {name, intro}}
+    KEY_HIGH_COMPANY_COUNT: 'scratch_high_company_count',// 闪电贷公司总数(每借一次+1,创建新公司)
+
+    /**
+     * 读取存档
+     * @param {string} k - 键名
+     * @param {*} def - 默认值(读不到时返回)
+     * @returns {*} 解析后的值,或 def
+     */
     get(k, def) { try { const v = localStorage.getItem(k); return v === null ? def : JSON.parse(v); } catch(e) { console.warn('Storage.get failed', k, e.message); return def; } },
+
+    /**
+     * 写入存档(自动 JSON.stringify)
+     * 加了 try/catch,即使 setItem 抛错(file:// 协议下可能)也不会让游戏崩溃
+     * @param {string} k - 键名
+     * @param {*} v - 要存的值
+     */
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch(e) { console.warn('Storage.set failed', k, e.message); } },
-    // 检测 localStorage 是否可用(file:// 协议下可能受限)
+
+    /**
+     * 检测 localStorage 是否可用
+     * @returns {boolean} true=可用,false=不可用(file:// 协议或被禁用时)
+     */
     available() { try { localStorage.setItem('__test__', '1'); localStorage.removeItem('__test__'); return true; } catch(e) { return false; } }
 };
 
 // ============================================
 // 二、全局状态
 // ============================================
+/**
+ * State - 整个游戏的运行时状态
+ *
+ * 这里保存所有需要跨回合记住的数据。
+ * 一部分字段会同步到 localStorage(刷新不丢),一部分是当前局的临时数据。
+ */
 const State = {
-    balance: 0,
-    freeDate: '',
-    freeUsed: false,
-    loans: [],         // {id, kind, principal, borrowAt, baseRate, repaid, companyNo, windowShape, overdueStart}
-    groups: [],        // 6组 {prize, cells[6], revealed[6], confirmed[6]}
-    luckyCode: [],
-    currentTotal: 0,  // 当前局已确认的合计
-    lastRoundPrize: 'none',  // 上一局最终结果(用于动态概率修正)
-    // 高利贷公司计数(每还清一笔弹出新公司)
-    highLoanCompanyCount: 0,
-    // 高利贷公司名称映射 {companyNo: {name, intro}}
-    highLoanCompanies: {},
-    // 永久记录(永不自动清零)
-    maxDebt: 0,         // 历史最高负债
-    loanCount: 0,       // 累计借款次数
-    maxOverdueMs: 0     // 最长逾期时长(ms)
+    balance: 0,                  // 玩家当前积分余额(浮点数,允许小数)
+    freeDate: '',                // 今天日期字符串 'YYYY-M-D',用于判断每日免费首抽
+    freeUsed: false,             // 今天是否已用掉免费首抽
+    loans: [],                   // 所有借据数组,每条结构:
+                                 // {id, kind('low'/'high'), principal(本金), borrowAt(借入时间戳),
+                                 //  baseRate, repaidPrincipal(已还本金), paidInterest(已还利息),
+                                 //  accruedInterest(累积利息账本), lastAccrueAt(上次累积时刻),
+                                 //  companyNo(闪电贷公司编号), windowShape, overdueStart(逾期起始时刻)}
+    groups: [],                  // 当前局的 6 组刮卡,每组结构:
+                                 // {prize(本组奖项), cells[6](6个数字), revealed[6](是否刮开),
+                                 //  confirmed[6](是否已点确认), confirmedCount, addedToBalance(本组已加积分),
+                                 //  voided(是否作废), clickedWrong[6](哪些格点错过)}
+    luckyCode: [],               // 本局幸运码(6 个数字)
+    currentTotal: 0,             // 当前局已确认的合计(目前未直接使用,预留)
+    lastRoundPrize: 'none',      // 上一局最终结果(预留:动态概率修正用,目前不启用)
+    highLoanCompanyCount: 0,     // 闪电贷公司总数(每借一次+1,创建新公司)
+    highLoanCompanies: {},      // 闪电贷公司映射 {companyNo: {name, intro}}
+    // 永久记录(存 localStorage,永不自动清零)
+    maxDebt: 0,                  // 历史最高负债(累计欠款峰值)
+    loanCount: 0,                // 累计借款次数(借一次+1,永不清零)
+    maxOverdueMs: 0              // 最长逾期时长(ms)
 };
 
 // ============================================
 // 三、工具函数
 // ============================================
-// 四舍五入到两位小数(Number.EPSILON 修正浮点误差,如 1.005 → 1.01)
+/**
+ * 四舍五入到两位小数
+ * 用 Number.EPSILON 修正浮点误差(比如 1.005 在 JS 里其实存成 1.00499...,
+ * 不修正会算成 1.00 而不是 1.01)。
+ * 整个游戏的金额计算都用这个,避免利息计算产生乱码。
+ * @param {number} x - 输入数字
+ * @returns {number} 两位小数的浮点数
+ */
 function round2(x) { return Math.round((x + Number.EPSILON) * 100) / 100; }
-// 统一两位小数显示格式(如 100 → "100.00", 45.5 → "45.50")
+
+/**
+ * 统一两位小数显示格式
+ * 用于 UI 上展示余额、欠款、利率等。如 100 → "100.00", 45.5 → "45.50"。
+ * @param {*} x - 任意能转 number 的值(null/undefined 会变 0)
+ * @returns {string} 固定两位小数的字符串
+ */
 function fmt2(x) { return Number(x || 0).toFixed(2); }
+
+/** 生成 0~n-1 的随机整数(用于随机选下标、抽奖等) */
 const rand = (n) => Math.floor(Math.random() * n);
+
+/** 从数组里随机挑一个元素 */
 const pick = (arr) => arr[rand(arr.length)];
+
+/**
+ * 返回今天的日期字符串,格式 'YYYY-M-D'(不补 0,如 '2026-8-26')
+ * 用于每日免费首抽的判断:每天第一次进游戏送一局免费。
+ */
 const todayStr = () => { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth()+1) + '-' + d.getDate(); };
 
 // ============================================
 // 四、音效(Web Audio 合成)
 // ============================================
+/**
+ * AudioFX - 游戏内短音效合集(全部用 Web Audio API 现场合成,不带音频文件)
+ *
+ * 包含:刮卡沙沙声、点对"叮"声、点错"嗡"声、谢谢参与泄气声、
+ *       小奖欢呼、大奖人群"哇——"、礼花爆炸。
+ *
+ * 全部用 OscillatorNode + BufferSource 合成,没有音频文件,体积为 0。
+ * 首次播放需要用户手势触发(浏览器自动播放策略),BGM.play 会顺带解锁 AudioContext。
+ */
 const AudioFX = {
-    ctx: null,
-    noiseSource: null,
-    noiseGain: null,
-    pinkSource: null,
-    pinkGain: null,
+    ctx: null,            // AudioContext 实例(懒加载,首次调用音效时创建)
+    noiseSource: null,    // 当前正在播的白噪音源(刮卡时用)
+    noiseGain: null,      // 白噪音的 GainNode(用来淡出)
+    pinkSource: null,    // 当前正在播的粉红噪音源
+    pinkGain: null,      // 粉红噪音的 GainNode
+
+    /** 拿到 AudioContext(没有就建一个);浏览器不支持就返回 null */
     ensureCtx() { if (!this.ctx) { try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch(e) {} } return this.ctx; },
-    // 生成白噪音 buffer
+
+    /**
+     * 生成白噪音 buffer(每帧采样是 -1~1 的均匀随机数,听起来像"沙沙"声)
+     * @param {number} duration - 时长(秒)
+     * @returns {AudioBuffer|null} 单声道 buffer,失败返回 null
+     */
     makeWhiteNoise(duration) {
         const ctx = this.ensureCtx(); if (!ctx) return null;
         const len = ctx.sampleRate * duration;
@@ -361,7 +457,12 @@ const AudioFX = {
         for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
         return buf;
     },
-    // 生成粉红噪音(低频成分更多,更柔和)
+    /**
+     * 生成粉红噪音 buffer(低频成分更多,听起来比白噪音更柔和、像自然环境声)
+     * 用 7 阶 Voss-McCartney 算法叠加,把高频白噪音"压"成粉红噪音。
+     * @param {number} duration - 时长(秒)
+     * @returns {AudioBuffer|null} 单声道 buffer
+     */
     makePinkNoise(duration) {
         const ctx = this.ensureCtx(); if (!ctx) return null;
         const len = ctx.sampleRate * duration;
@@ -381,7 +482,11 @@ const AudioFX = {
         }
         return buf;
     },
-    // 刮擦声:白噪音+粉红噪音混合,刮卡时持续播放,停止时淡出
+    /**
+     * 开始播放刮擦声(白噪音+粉红噪音混合,模拟手指刮卡的声音)
+     * 刮卡过程中持续播放,stopScratch 时淡出 80ms 避免突然中断。
+     * 已经在播就直接 return,不重复叠加。
+     */
     startScratch() {
         const ctx = this.ensureCtx(); if (!ctx) return;
         if (this.noiseSource) return;
@@ -400,6 +505,7 @@ const AudioFX = {
         this.noiseSource = wSrc; this.noiseGain = wGain;
         this.pinkSource = pSrc; this.pinkGain = pGain;
     },
+    /** 停止刮擦声:先做 80ms 指数淡出,再 120ms 后真正 stop,避免"咔"一声 */
     stopScratch() {
         const ctx = this.ensureCtx(); if (!ctx) return;
         if (this.noiseGain) {
@@ -420,7 +526,7 @@ const AudioFX = {
         this.noiseSource = null; this.noiseGain = null;
         this.pinkSource = null; this.pinkGain = null;
     },
-    // 叮声(点对正确):800→1200Hz 快速衰减正弦波
+    /** 点对正确:叮声(正弦波 800→1200Hz 快速上升 + 0.2s 衰减,清脆悦耳) */
     playDing() {
         const ctx = this.ensureCtx(); if (!ctx) return;
         const t = ctx.currentTime;
@@ -434,7 +540,7 @@ const AudioFX = {
         osc.connect(g); g.connect(ctx.destination);
         osc.start(t); osc.stop(t + 0.25);
     },
-    // 错误音(点错作废):低频锯齿波快速衰减,短促刺耳
+    /** 点错作废:错误音(锯齿波 220→60Hz 下滑 + 高频噪音叠加,短促刺耳) */
     playWrong() {
         const ctx = this.ensureCtx(); if (!ctx) return;
         const t = ctx.currentTime;
@@ -457,7 +563,7 @@ const AudioFX = {
         osc.start(t); osc.stop(t + 0.3);
         nSrc.start(t); nSrc.stop(t + 0.3);
     },
-    // 谢谢参与:白噪音快速衰减,频率从高到低,模拟泄气声
+    /** 谢谢参与:泄气声(白噪音 + lowpass 滤波 3000→200Hz,像气球漏气) */
     playThanks() {
         const ctx = this.ensureCtx(); if (!ctx) return;
         const t = ctx.currentTime;
@@ -473,7 +579,7 @@ const AudioFX = {
         src.connect(filter); filter.connect(g); g.connect(ctx.destination);
         src.start(t); src.stop(t + 0.6);
     },
-    // 三等奖/安慰奖:多个短促方波叠加,快节奏欢呼,0.5秒
+    /** 三等奖/安慰奖:C5-E5-G5-C6 上行琶音(方波,快节奏,0.5s,喜庆) */
     playSmall() {
         const ctx = this.ensureCtx(); if (!ctx) return;
         const t = ctx.currentTime;
@@ -491,7 +597,7 @@ const AudioFX = {
             osc.start(start); osc.stop(start + 0.16);
         });
     },
-    // 一等奖/二等奖:多个正弦波叠加,模拟人群"哇——!",2秒
+    /** 一等奖/二等奖:5 个正弦波叠加 G4-C5-E5-G5-C6 + 800→1200Hz "哇"颤音,2s,模拟人群欢呼 */
     playBig() {
         const ctx = this.ensureCtx(); if (!ctx) return;
         const t = ctx.currentTime;
@@ -524,7 +630,7 @@ const AudioFX = {
         wow.connect(wGain); wGain.connect(ctx.destination);
         wow.start(t); wow.stop(t + 2.0);
     },
-    // 礼花爆炸:白噪音短脉冲 + 高频噪音叠加
+    /** 礼花爆炸:上升嘶声(0~0.3s)+ 爆炸短脉冲(0.2~0.35s)叠加,模拟烟花 */
     playFirework() {
         const ctx = this.ensureCtx(); if (!ctx) return;
         const t = ctx.currentTime;
@@ -554,15 +660,29 @@ const AudioFX = {
 };
 
 // ============================================
-// 四又二分之一、背景音乐(好运来高潮片段,HTML5 Audio)
+// 四又二分之一、背景音乐(用户导入,HTML5 Audio)
 // ============================================
-// 与 AudioFX(Web Audio API)独立,游戏内叮声/欢呼等会自然叠加播放,优先级更高
+/**
+ * BGM - 背景音乐模块(HTML5 Audio,用户自己导入文件)
+ *
+ * 设计取舍:不内置任何音频文件(避免版权问题),用户必须自己点"导入音乐"按钮选本地 mp3。
+ * object URL 不持久化,刷新页面就丢,要再导入一次。
+ *
+ * 触发时机:只在"成功生成新一局刮刮卡"时播一次,从头到尾不循环,音量固定 0.25。
+ * 和 AudioFX(Web Audio)独立,游戏内叮声/欢呼会自然叠加播放,不会被 BGM 盖过。
+ */
 const BGM = {
     audio: null,           // HTMLAudioElement,用户导入文件后创建
-    BASE_VOL: 0.25,        // 音量压低,不盖过游戏内音效
-    fileName: "",          // 当前导入的文件名(用于显示)
+    BASE_VOL: 0.25,        // 音量压低到 25%,不盖过游戏内音效
+    fileName: "",          // 当前导入的文件名(用于 UI 显示)
 
-    // 从用户选择的文件加载音频(创建 object URL,非持久化,刷新页面需重新导入)
+    /**
+     * 从用户选择的 File 加载音频
+     * 创建 object URL(blob:),不持久化,刷新页面需重新导入。
+     * 已经有旧音频时先 revoke 旧 URL,避免内存泄漏。
+     * @param {File} file - 用户选的音频文件
+     * @returns {boolean} true=加载成功,false=失败
+     */
     loadFromFile(file) {
         if (!file) return false;
         // 释放旧的 object URL
@@ -583,7 +703,7 @@ const BGM = {
         }
     },
 
-    // 清除当前导入的音频
+    /** 清除当前导入的音频:revoke object URL + 清空字段 */
     clear() {
         if (this.audio && this.audio.src && this.audio.src.startsWith("blob:")) {
             try { URL.revokeObjectURL(this.audio.src); } catch(e) {}
@@ -592,7 +712,10 @@ const BGM = {
         this.fileName = "";
     },
 
-    // 播放(从头到尾,不循环);用户未导入则跳过
+    /**
+     * 播放 BGM(从头到尾,不循环);用户未导入则静默跳过
+     * 顺便借这个用户手势解锁 AudioFX 的 AudioContext(浏览器自动播放策略)。
+     */
     play() {
         if (!this.audio) return;  // 未导入音频,静默跳过
         try {
@@ -609,35 +732,69 @@ const BGM = {
 };
 
 // ============================================
-// 五、奖项引擎(方案B)
+// 五、奖项引擎(方案B:按实际点对的格子数判定奖项)
 // ============================================
-// 整组刮完后一次性结算的总积分(不是每格)
-// 奖项积分(两位小数浮点存储,显示用 fmt2 统一格式化)
+/**
+ * 各档位奖项的总积分(整组刮完后一次性结算,不是每格单独加)
+ * 这些是"该档位的累计总积分",玩家点了 N 个正确格子时,系统计算
+ * 边际分 = 新档位总分 - 旧档位总分,只把增量加到余额。
+ */
 const PRIZE_TOTAL = { first: 200.0, second: 45.0, third: 20.0, consolation: 10.0, none: 0.0 };
 const PRIZE_NAME = { first: '🎉 一等奖!', second: '🎊 二等奖!', third: '✨ 三等奖', consolation: '💎 安慰奖', none: '😅 下次一定!' };
 
-// 按玩家实际确认的正确格数决定档位(不预设奖项)
+/**
+ * 根据玩家实际点对的格子数,返回对应的奖项档位
+ * 注意:这里是"按玩家实际确认数"判定,不是预设奖项。
+ * 比如这组理论上能中一等奖(6个全对),但玩家只点了 4 个正确格子,就算三等奖。
+ * @param {number} count - 玩家本组点对的格子数(0~6)
+ * @returns {string} 奖项 key:'first'/'second'/'third'/'consolation'/'none'
+ */
 function confirmedCountToPrize(count) {
-    if (count >= 6) return 'first';
-    if (count === 5) return 'second';
-    if (count >= 3) return 'third';
-    if (count >= 1) return 'consolation';
-    return 'none';
+    if (count >= 6) return 'first';        // 6 个全对:一等奖
+    if (count === 5) return 'second';      // 5 个对:二等奖
+    if (count >= 3) return 'third';        // 3-4 个对:三等奖
+    if (count >= 1) return 'consolation';  // 1-2 个对:安慰奖
+    return 'none';                          // 0 个对:谢谢参与
 }
 
-// 固定概率(first 0.05%, second 1.95%, third 3%, consolation 5%, none 90%)
+/**
+ * 基础概率(每局固定,不做动态修正)
+ * 一等奖 0.05%,二等奖 1.95%,三等奖 3%,安慰奖 5%,谢谢参与 90%
+ * 这些是 BASE_RATES,实际概率还要乘以 balanceFactor(有钱变衰系数)。
+ */
 const BASE_RATES = { first: 0.0005, second: 0.0195, third: 0.03, consolation: 0.05 };
 
-// 有钱变衰:余额>100 时按线性下降,余额≥500 锁死 50%
+/**
+ * 有钱变衰系数 - 余额越多,中奖概率越低(防止滚雪球)
+ *
+ * 公式:k = 1 - 0.5 × min(1, max(0, (balance - 100) / 400))
+ *   - 余额 ≤ 100:k = 1(原概率,正常玩)
+ *   - 余额 = 300:k = 0.75(概率打 75 折)
+ *   - 余额 ≥ 500:k = 0.5(锁死 50%,最低也不能再低)
+ * 下降的份额全部自动转给"谢谢参与",所以总概率永远是 100%。
+ *
+ * @param {number} balance - 当前余额
+ * @returns {number} 概率折扣系数 k,范围 [0.5, 1]
+ */
 function balanceFactor(balance) {
     return 1 - 0.5 * Math.min(1, Math.max(0, (balance - 100) / 400));
 }
 
-// 按固定概率抽奖(每局固定,不做动态修正),有钱变衰按当前余额折扣
+/**
+ * 单组抽奖:按固定概率 × 有钱变衰系数随机出一个奖项
+ *
+ * 实现思路:生成 0~1 的随机数 r,然后按奖项顺序累加概率,
+ * r 落在哪个累加区间内就中哪个奖。
+ * 下降的份额(1-k 部分)自动落到 'none'(谢谢参与)。
+ *
+ * @param {boolean} allowFirst - 是否允许中一等奖(只有"潜在一等奖组"才允许)
+ * @param {number} balance - 当前余额(用于计算有钱变衰系数)
+ * @returns {string} 奖项 key
+ */
 function rollPrize(allowFirst, balance) {
-    const k = balanceFactor(balance);
-    const r = Math.random();
-    let acc = 0;
+    const k = balanceFactor(balance);  // 有钱变衰折扣
+    const r = Math.random();          // 0~1 随机数
+    let acc = 0;                       // 累加概率
     if (allowFirst) { acc += BASE_RATES.first * k; if (r < acc) return 'first'; }
     acc += BASE_RATES.second * k; if (r < acc) return 'second';
     acc += BASE_RATES.third * k; if (r < acc) return 'third';
@@ -645,12 +802,22 @@ function rollPrize(allowFirst, balance) {
     return 'none'; // 下降的份额全部转移到谢谢参与
 }
 
-// 全局抽奖:决定6组奖项(固定概率 × 有钱变衰系数)
+/**
+ * 全局抽奖:决定本局 6 组各自的奖项
+ *
+ * 流程:
+ * 1. 随机选 1 组作为"潜在一等奖组"(只有这组可能中一等奖,但还是要 roll 中)
+ * 2. 其余 5 组排除一等奖,只可能中二等奖及以下
+ *
+ * 这样保证一局最多只有一个一等奖,但一等奖不保证一定出现(概率 0.05% × k)。
+ *
+ * @returns {string[]} 长度 6 的奖项数组
+ */
 function rollAllPrizes() {
     const TOTAL = 6;
     const prizes = new Array(TOTAL);
-    const bal = State.balance; // 开新局时的余额
-    // 1. 随机选1组作为潜在一等奖组
+    const bal = State.balance; // 开新局时的余额(影响有钱变衰)
+    // 1. 随机选 1 组作为潜在一等奖组
     const potentialFirstIdx = rand(TOTAL);
     prizes[potentialFirstIdx] = rollPrize(true, bal);
     // 2. 其余组排除一等奖
@@ -670,27 +837,49 @@ function rollAllPrizes() {
     return prizes;
 }
 
-// 根据奖项构造6格牌面,返回 {cells, correctCount}
+/**
+ * 根据抽出的奖项,构造本组的 6 格牌面(每个格子一个 0~9 数字)
+ *
+ * 关键设计:牌面是"按奖项反向构造"的,不是真的随机 6 个数字然后看中了几个。
+ *   - 一等奖:6 个格子全部 = 幸运号对应位(全对)
+ *   - 二等奖:5 个对 + 1 个错(随机选一格换成"非幸运号")
+ *   - 三等奖:3 或 4 个对(随机决定,其余位填错号)
+ *   - 安慰奖:1 或 2 个对
+ *   - 谢谢参与:0 个对(全错号)
+ *
+ * 但玩家能不能拿到这个奖项,还要看刮开后他点对了几个格子:
+ *   比如一组理论是二等奖(5 对 1 错),玩家点对了 3 个就只算三等奖。
+ * 所以"预设奖项"只决定牌面长什么样,实际奖项由 confirmedCountToPrize(玩家点对数) 算。
+ *
+ * @param {string} prize - 预设奖项 key('first'/'second'/...)
+ * @param {number[]} luckyCode - 本局幸运号(6 位 0~9 数组)
+ * @returns {{cells: number[], correctCount: number}} cells=6格数字, correctCount=本组理论正确数
+ */
 function buildCells(prize, luckyCode) {
     const cells = new Array(6);
+    // wrong(pos):返回一个"和幸运号 pos 位不同"的数字(0~9),用来填错格
     const wrong = (pos) => { const correct = luckyCode[pos]; let n; do { n = rand(10); } while (n === correct); return n; };
     let correctCount = 0;
     if (prize === 'first') {
+        // 全部对:6 个格子都是幸运号
         for (let i = 0; i < 6; i++) cells[i] = luckyCode[i];
         correctCount = 6;
     } else if (prize === 'second') {
+        // 5 对 1 错:先全部填对,再随机挑一格换成错号
         for (let i = 0; i < 6; i++) cells[i] = luckyCode[i];
         const errPos = rand(6); cells[errPos] = wrong(errPos);
         correctCount = 5;
     } else if (prize === 'third') {
+        // 3 或 4 个对(各 50% 概率),随机选哪些位置是对号
         correctCount = Math.random() < 0.5 ? 3 : 4;
         const positions = [0,1,2,3,4,5].sort(() => Math.random()-0.5).slice(0, correctCount);
         for (let i = 0; i < 6; i++) cells[i] = positions.includes(i) ? luckyCode[i] : wrong(i);
     } else if (prize === 'consolation') {
+        // 1 或 2 个对(各 50% 概率)
         correctCount = Math.random() < 0.5 ? 1 : 2;
         const positions = [0,1,2,3,4,5].sort(() => Math.random()-0.5).slice(0, correctCount);
         for (let i = 0; i < 6; i++) cells[i] = positions.includes(i) ? luckyCode[i] : wrong(i);
-    } else { // none: 0对
+    } else { // none: 0 个对,全部是错号
         for (let i = 0; i < 6; i++) cells[i] = wrong(i);
         correctCount = 0;
     }
@@ -725,35 +914,70 @@ const HIGH_LOAN_COMPANIES = [
     { name: '及时雨典当',   intro: '别卖车卖房了，卖点未来的时间给我。拿小钱换大钱。' }
 ];
 
-// 高利贷额度(二次函数,两位小数,不再强制尾数5或0)
+/**
+ * 计算高利贷可借额度(基于当前余额,余额越多额度越大但有上限)
+ * 公式:100000 / (1 + (balance/1000)²)
+ *   - 余额 0:额度 100000(满额)
+ *   - 余额 1000:额度 50000(半价)
+ *   - 余额越大,额度越小(防止用大余额借巨款)
+ * @param {number} balance - 当前余额
+ * @returns {number} 可借额度(两位小数)
+ */
 function calcHighLoanAmount(balance) {
     const base = 100000 / (1 + Math.pow(balance / 1000, 2));
     return round2(Math.max(0, base));
 }
 
-// 高利贷当前利率(15% + 5%/小时, 按经过整小时数)
+/**
+ * 计算高利贷当前利率(随时间递增,越拖越贵)
+ * 公式:15%/小时基础 + 5%/整小时数(每过 1 小时利率+5%)
+ *   - 借入 0 小时:15%/h
+ *   - 借入 1 小时:20%/h
+ *   - 借入 2 小时:25%/h
+ *   ... 利滚利,越拖越吓人
+ * @param {Object} loan - 借据对象
+ * @returns {number} 当前小时利率(如 0.15, 0.20, 0.25...)
+ */
 function calcHighRate(loan) {
     const hours = (Date.now() - loan.borrowAt) / 3600000;
     return 0.15 + Math.floor(hours) * 0.05;
 }
 
-// 单笔贷款当前应还(剩余本金 + 未付利息, 利息按剩余本金计算, 两位小数)
-// 累积利息:从上次累积时刻到现在,利息增量加到 loan.accruedInterest
-// 这是统一的"利息账本",避免 calcDebt 和 _applyRepay 各自算 hours 导致不一致
+/**
+ * 累积利息 - 把从上次累积时刻到现在的利息增量,加到 loan.accruedInterest 上
+ *
+ * 这是整个贷款系统的"利息账本"核心。
+ * 之前 calcDebt 和 _applyRepay 各自调用 Date.now() 算 hours,会出现不一致
+ * (同一个 loan 在 calcDebt 时算 hours=h1,在 _applyRepay 时算 hours=h2,
+ *  h2 > h1,导致校验时算的 debt 跟实际扣的不一致,出现"还款失败"bug)。
+ *
+ * 现在统一用累积账本:每次查询/还款前先调 _accrueInterest,
+ * 把利息增量加到 loan.accruedInterest 上,后续直接读账本,不再重新算 hours。
+ *
+ * @param {Object} loan - 借据对象(会被修改:accruedInterest、lastAccrueAt 更新)
+ */
 function _accrueInterest(loan) {
     if (!loan) return;
     const now = Date.now();
-    const last = loan.lastAccrueAt || loan.borrowAt;
+    const last = loan.lastAccrueAt || loan.borrowAt; // 兼容老数据:没有 lastAccrueAt 就用 borrowAt
     const dt = (now - last) / 3600000; // 小时数
-    if (dt <= 0) return;
+    if (dt <= 0) return; // 没过去时间,不累积
     const remainingPrincipal = Math.max(0, loan.principal - (loan.repaidPrincipal || 0));
-    const rate = loan.kind === 'high' ? calcHighRate(loan) : 0.15;
+    const rate = loan.kind === 'high' ? calcHighRate(loan) : 0.15; // 低利贷固定 15%/h
     const inc = remainingPrincipal * rate * dt;
     loan.accruedInterest = round2((loan.accruedInterest || 0) + inc);
     loan.lastAccrueAt = now;
 }
 
-// 计算当前欠款(本金 + 未付累积利息)
+/**
+ * 计算单笔借据当前的总欠款(剩余本金 + 未付累积利息)
+ *
+ * 调用前会先 _accrueInterest 把利息累积到当前时刻,保证返回值是最新的。
+ * 用于:面板显示欠款、还款金额校验、_finalizeRepay 判断是否还清。
+ *
+ * @param {Object} loan - 借据对象
+ * @returns {number} 当前欠款总额(两位小数)
+ */
 function calcDebt(loan) {
     if (!loan) return 0;
     _accrueInterest(loan); // 先累积到当前时刻
@@ -762,12 +986,25 @@ function calcDebt(loan) {
     return round2(remainingPrincipal + owedInterest);
 }
 
-// 6位编号(0补齐)
+/** 6位编号(0补齐,如 1 → '000001'),用于借据 ID 显示 */
 function formatLoanId(n) { return String(n).padStart(6, '0'); }
 
-// 借低利贷(快捷入口,兼容老调用)
+/**
+ * 借低利贷(快捷入口,兼容老的"借50/借100/借MAX"按钮调用)
+ *
+ * 规则:
+ *   1. 余额必须 ≥ 1000(解锁条件)
+ *   2. 不能有任何高利贷欠款(防止"借高还低"空手套白狼)
+ *   3. 额度 = min(300, 余额 × 1.5),最高 300
+ *   4. 固定利率 15%/小时
+ *
+ * @param {number} [amount] - 可选,指定借款金额;不传则弹快捷按钮选择
+ */
 function borrowLow(amount) {
     if (State.balance < 1000) { showModal('余额不足1000,无法解锁低利贷!'); return; }
+    // Bug1A 修复:有高利贷欠款时禁止借低利贷(防止"借高还低"空手套白狼)
+    const hasHighLoan = State.loans.some(l => l.kind === 'high');
+    if (hasHighLoan) { showModal('当前有高利贷欠款未清!\\n请先还清所有高利贷,才能借低利贷。\\n\\n(防止借高还低的空手套白狼)'); return; }
     const maxAmt = round2(Math.min(300, State.balance * 1.5));
     if (maxAmt < 10) { showModal('可借额度太小!'); return; }
     if (amount != null) {
@@ -778,7 +1015,16 @@ function borrowLow(amount) {
     showAmountPrompt('低利贷 借款', [50, 100, maxAmt], (amt) => customBorrow('low', 0, amt, maxAmt));
 }
 
-// 借高利贷(创建新公司,amount 可选快捷金额;每次借入自动创建新 companyNo)
+/**
+ * 借高利贷 - 每次借入都自动创建新公司(companyNo 自增)
+ *
+ * 高利贷特点:
+ *   - 额度按 calcHighLoanAmount 算(余额越少额度越高,鼓励穷人借)
+ *   - 利率随时间递增(15%/h + 5%/整小时)
+ *   - 公司名+介绍从 HIGH_LOAN_COMPANIES 随机选(讽刺文案,营造氛围)
+ *
+ * @param {number} [amount] - 可选,指定借款金额;不传则弹快捷按钮选择
+ */
 function borrowHigh(amount) {
     const maxAmt = calcHighLoanAmount(State.balance);
     if (maxAmt < 5) { showModal('可借额度太小!'); return; }
@@ -798,7 +1044,26 @@ function borrowHigh(amount) {
     showAmountPrompt('🔥 ' + companyInfo.name + ' 借款 — #' + companyNo, presetAmts, (amt) => customBorrow('high', companyNo, amt, maxAmt), pitch);
 }
 
-// 自定义借入核心(校验 + 创建 loan 记录)
+/**
+ * 自定义借入核心:校验金额 → 创建 loan 记录 → 加余额 → 存档 → 刷新
+ *
+ * loan 对象字段说明:
+ *   - id: 借据 ID(L/H 前缀 + 6 位编号,如 L000001)
+ *   - kind: 'low' 低利贷 / 'high' 高利贷
+ *   - principal: 本金(借入金额)
+ *   - borrowAt: 借入时间戳(用于利率计算)
+ *   - baseRate: 基础利率(低利贷固定 0.15;高利贷额外加时间递增)
+ *   - repaidPrincipal/paidInterest: 已还本金/已付利息(还款时更新)
+ *   - accruedInterest/lastAccrueAt: 累积利息账本 + 上次累积时刻(防止 calcDebt 和 _applyRepay 算不一致)
+ *   - companyNo: 高利贷公司编号(低利贷传 0)
+ *   - windowShape: 借款窗口形状(纯视觉,低利贷固定矩形,高利贷随机)
+ *   - overdueStart: 逾期起点(不逾期为 null)
+ *
+ * @param {string} kind - 'low'/'high'
+ * @param {number} companyNo - 公司编号(低利贷传 0)
+ * @param {number} amount - 借入金额
+ * @param {number} maxAmt - 可借额度上限
+ */
 function customBorrow(kind, companyNo, amount, maxAmt) {
     // 校验:正数(允许两位小数)
     if (!Number.isFinite(amount) || amount <= 0) { showModal('请输入正数金额(最多两位小数)!'); return; }
@@ -808,12 +1073,12 @@ function customBorrow(kind, companyNo, amount, maxAmt) {
     if (kind === 'low' && State.balance < 1000) { showModal('余额不足1000,无法解锁低利贷!'); return; }
     const now = Date.now();
     const loan = {
-        id: (kind === 'low' ? 'L' : 'H') + formatLoanId(State.loans.length + 1),
+        id: (kind === 'low' ? 'L' : 'H') + formatLoanId(State.loans.length + 1),  // 借据 ID
         kind: kind, principal: amount, borrowAt: now,
         baseRate: 0.15, repaidPrincipal: 0, paidInterest: 0,
         accruedInterest: 0, lastAccrueAt: now, // 累积利息账本(向后兼容:undefined 时 _accrueInterest 用 borrowAt 兜底)
         companyNo: companyNo,
-        windowShape: kind === 'low' ? 'rect' : pick(['square', 'rect', 'tall']),
+        windowShape: kind === 'low' ? 'rect' : pick(['square', 'rect', 'tall']),  // 纯视觉,不影响逻辑
         overdueStart: null
     };
     State.loans.push(loan);
@@ -827,13 +1092,31 @@ function customBorrow(kind, companyNo, amount, maxAmt) {
     showModal('借款成功! +' + fmt2(amount));
 }
 
-// 还款(单笔借据,支持自定义金额)
+/**
+ * 还款 - 单笔借据还款(支持自定义金额)
+ *
+ * 还款顺序规则(Bug1B 修复):高利贷优先 → 低利贷其次
+ *   如果还有任何高利贷欠款未清,禁止还低利贷(防止"借高还低"空手套白狼)
+ *
+ * 金额校验:
+ *   - 允许两位小数 + 0.005 容差(避免浮点精度误拦截,如 100.50 vs 100.4999)
+ *   - 容差内自动截断到 debt 或 balance,不会让玩家多扣钱
+ *
+ * @param {number} loanIdx - State.loans 数组下标
+ * @param {number} [amount] - 自定义还款金额;不传则还清全部欠款
+ */
 function repayLoan(loanIdx, amount) {
     const loan = State.loans[loanIdx];
     if (!loan) { showModal('借据不存在,请刷新面板!'); return; }
     const debt = calcDebt(loan);
     if (debt <= 0) { showModal('该笔已还清!'); return; }
     if (State.balance <= 0) { showModal('余额不足,无法还款!'); return; }
+    // Bug1B 修复:还款顺序按利率从高到低(高利贷先还,低利贷后还)
+    // 还低利贷前必须先还清所有高利贷欠款
+    if (loan.kind === 'low') {
+        const hasUnpaidHigh = State.loans.some(l => l.kind === 'high' && calcDebt(l) > 0);
+        if (hasUnpaidHigh) { showModal('请先还清所有高利贷欠款!\\n(还款顺序:高利贷优先 → 低利贷其次,防止借高还低)'); return; }
+    }
     // 自定义金额校验(允许两位小数 + 0.005 容差,避免浮点精度误拦截)
     if (amount != null) {
         if (!Number.isFinite(amount) || amount <= 0) { showModal('请输入正数金额(最多两位小数)!'); return; }
@@ -859,8 +1142,21 @@ function repayLoan(loanIdx, amount) {
     }
 }
 
-// 内部:对一笔 loan 应用给定金额还款,返回 {paid}
-// 顺序:先还利息再还本金(用户 Q4 拍板)
+/**
+ * 内部函数:对单笔借据应用还款金额,修改 loan 字段
+ *
+ * 还款顺序(用户 Q4 拍板):**先还利息再还本金**
+ *   1. 先算累积利息 owedInterest,从还款额里扣利息
+ *   2. 剩下的钱用来还本金
+ *   3. 还完后再次 _accrueInterest(本金变了,后续利息按新本金算)
+ *
+ * 为什么用累积账本而不是重新算 hours?
+ *   见 _accrueInterest 的注释,主要是为了避免 calcDebt 和 _applyRepay 算 hours 时不一致。
+ *
+ * @param {Object} loan - 借据对象(会被修改:paidInterest、repaidPrincipal、accruedInterest)
+ * @param {number} payAmount - 本次还款金额
+ * @returns {{paid: number}} 实际还掉的钱(可能因为欠款不足而小于 payAmount)
+ */
 function _applyRepay(loan, payAmount) {
     _accrueInterest(loan); // 先累积利息到当前时刻,保证和 calcDebt 一致
     let remaining = payAmount;
@@ -884,7 +1180,11 @@ function _applyRepay(loan, payAmount) {
     return { paid };
 }
 
-// 内部:清理已还清的借据
+/**
+ * 内部:清理已还清的借据(本金还完 + 欠款为 0 就从 State.loans 移除)
+ * 注意:会先存档再过滤再存档,保证过滤后的数组也持久化。
+ * @param {Object[]} loanObjs - 本次还款涉及的 loan 对象(用于扩展,当前未直接使用)
+ */
 function _finalizeRepay(loanObjs) {
     Storage.set(Storage.KEY_LOANS, State.loans);
     State.loans = State.loans.filter(l => !((l.repaidPrincipal || 0) >= l.principal && calcDebt(l) <= 0));
@@ -906,13 +1206,19 @@ const MOBILE_POSITIONS = [
     { bottom: '6px', right: '6px', align: 'right'  }  // 右下
 ];
 
+/** 判断是否手机版:视口宽度 < 600px 就算手机(催债文字布局不同) */
 function isMobile() { return window.innerWidth < 600; }
 
+/** 是否有逾期贷款:任意一笔欠款 > 当前余额 且 欠款 > 0 */
 function hasOverdue() {
     return State.loans.some(l => calcDebt(l) > State.balance && calcDebt(l) > 0);
 }
 
-// 计算"危险区"(刮卡区 + 操作按钮区)的 bounding rect,催债文字不可进入
+/**
+ * 计算"危险区"(刮卡区 + 底部按钮区)的 bounding rect
+ * 催债飘字不可进入这个区域,避免挡住玩家操作。
+ * @returns {{left,top,right,bottom}} 危险区的矩形坐标(屏幕坐标)
+ */
 function getDangerZone() {
     const scratch = document.querySelector('.scratch-wrap');
     const bottom = document.querySelector('.bottom-bar');
@@ -927,9 +1233,15 @@ function getDangerZone() {
     };
 }
 
-// 添加一条催债文字
-// 电脑版(≥600px):弹球式漫游 + 差异化震动,不进入危险区
-// 手机版(<600px):四角固定 + 仅震动,不移动
+/**
+ * 添加一条催债飘字(逾期时调用)
+ *
+ * 电脑版(≥600px):弹球式漫游 + 差异化震动,不进入危险区
+ * 手机版(<600px):四角固定 + 仅震动,不移动
+ *
+ * 数量有上限(MAX_OVERDUE_ITEMS),避免满屏飘字让玩家头晕。
+ * 没有逾期时直接清空所有飘字。
+ */
 function addOverdueItem() {
     if (!hasOverdue()) { clearOverdueItems(); return; }
     if (overdueItems.length >= MAX_OVERDUE_ITEMS) return; // 数量上限,避免头晕
@@ -1001,7 +1313,7 @@ function addOverdueItem() {
     }
 }
 
-// 清除所有催债文字(逾期已解除时调用)
+/** 清除所有催债飘字(逾期已解除时调用) */
 function clearOverdueItems() {
     overdueItems.forEach(item => {
         if (item.element && item.element.parentNode) {
@@ -1012,14 +1324,18 @@ function clearOverdueItems() {
     overdueAnimRunning = false;
 }
 
-// 兼容 refreshAll 的入口:只检查是否需要清空(逾期解除时)
+/** refreshAll 的入口:逾期解除时清空飘字(逾期时由 addOverdueItem 负责添加) */
 function renderOverdue() {
     if (!hasOverdue() && overdueItems.length > 0) {
         clearOverdueItems();
     }
 }
 
-// 弹球动画主循环:每帧更新位置,处理视口边缘 + 危险区反弹
+/**
+ * 弹球动画主循环(requestAnimationFrame 驱动)
+ * 每帧更新每条飘字的位置,处理视口边缘反弹 + 避开危险区反弹。
+ * 手机版飘字是固定位置,直接跳过位置计算。
+ */
 function animateOverdue() {
     if (!overdueAnimRunning) return;
     if (overdueItems.length === 0) {
@@ -1088,6 +1404,7 @@ function animateOverdue() {
 // ============================================
 // 八、UI 渲染
 // ============================================
+/** 渲染顶部幸运号(6 位数字,每个一个方块) */
 function renderLuckyCode() {
     const box = document.getElementById('luckyCode');
     if (!box) return; // 幸运码已内嵌每组,无全局元素
@@ -1100,6 +1417,10 @@ function renderLuckyCode() {
     });
 }
 
+/**
+ * 渲染所有刮刮卡组(6 组,每组 6 格 + 刮涂层 canvas + 组头奖项显示)
+ * 会给每组调 initGroupScratch 绑定刮卡 + 点击事件。
+ */
 function renderGroups() {
     const colLeft = document.getElementById('colLeft');
     colLeft.innerHTML = '';
@@ -1137,10 +1458,11 @@ function renderGroups() {
         canvas.width = 280;
         canvas.height = 48;
         mineCellsEl.appendChild(canvas);
-        initGroupScratch(groupEl, canvas, mineCellsEl, idx);
+        initGroupScratch(groupEl, canvas, mineCellsEl, idx);  // 绑定刮卡 + 点击事件
     });
 }
 
+/** 更新顶部余额 + 本局已得分 + 今日免费首抽提示 */
 function updateBalanceUI() {
     document.getElementById('balanceVal').textContent = fmt2(State.balance);
     // 本局已得分(所有已点对格子的边际分总和,即时已到账)
@@ -1149,17 +1471,23 @@ function updateBalanceUI() {
     // 今日免费提示
     const isTodayFree = (State.freeDate === todayStr() && !State.freeUsed);
     document.getElementById('freeTip').textContent = isTodayFree ? '📅 今日首抽免费 ✔' : (State.freeDate === todayStr() && State.freeUsed ? '今日首抽已用' : '📅 今日首抽免费 ✔');
+    updateScratchAllBtn();  // 余额变了,同步一键刮按钮状态
 }
 
+/** 更新刮开进度条:已揭示格数 / 总格数 */
 function updateProgress() {
     const total = State.groups.length * 6;
     const revealed = State.groups.reduce((sum, g) => sum + g.revealed.filter(r => r).length, 0);
     const pct = Math.round(revealed / total * 100);
     document.getElementById('progressFill').style.width = pct + '%';
     document.getElementById('progressText').textContent = pct + '%';
+    updateScratchAllBtn();  // 揭示状态变了,同步一键刮按钮(全部刮开时变灰)
 }
 
-// 更新某组组头显示:作废或按当前确认数显示档位
+/**
+ * 更新某组组头显示(未揭晓 / 点错作废 / 已确认X个→档位)
+ * @param {number} groupIdx - 组下标
+ */
 function updateGroupDisplay(groupIdx) {
     const groups = document.querySelectorAll('.group');
     const groupEl = groups[groupIdx];
@@ -1167,22 +1495,24 @@ function updateGroupDisplay(groupIdx) {
     const g = State.groups[groupIdx];
     const head = groupEl.querySelector('.group-prize');
     if (!head) return;
-    if (!g.revealed[0]) {
+    if (!g.revealed[0]) {  // 还没刮开
         head.textContent = '未揭晓';
         head.style.color = '#888';
         return;
     }
-    if (g.voided) {
+    if (g.voided) {  // 点错作废
         head.textContent = '❌ 点错作废';
         head.style.color = '#ff4444';
         return;
     }
+    // 按当前已确认数显示档位
     const prize = confirmedCountToPrize(g.confirmedCount);
     const total = PRIZE_TOTAL[prize];
     head.textContent = '已确认' + g.confirmedCount + '个 → ' + PRIZE_NAME[prize] + (total > 0 ? ' (+' + total + ')' : '');
     head.style.color = prize === 'first' ? '#ffd700' : (prize === 'second' ? '#ff8800' : (prize === 'third' ? '#6bcf7f' : (prize === 'consolation' ? '#4a90e2' : '#888')));
 }
 
+/** 刷新所有 UI(余额、进度、组头、记录、催债),数据变更后调用 */
 function refreshAll() {
     updateBalanceUI();
     updateProgress();
@@ -1194,6 +1524,11 @@ function refreshAll() {
 // ============================================
 // 八又二分之一、永久记录更新
 // ============================================
+/**
+ * 把毫秒数格式化成"X天X小时"或"X小时X分"(用于显示最长逾期时长)
+ * @param {number} ms - 毫秒数
+ * @returns {string} 可读的时长字符串
+ */
 function fmtDuration(ms) {
     if (!ms || ms < 0) return '0小时';
     const hours = Math.floor(ms / 3600000);
@@ -1202,6 +1537,15 @@ function fmtDuration(ms) {
     return hours + '小时' + Math.floor((ms % 3600000) / 60000) + '分';
 }
 
+/**
+ * 更新右上角"永久记录"三项:最大负债、借款次数、最长逾期
+ *
+ * 这三项存在 localStorage,永不自动清零,用来记录玩家的"光辉战绩"。
+ * 判定逾期规则:某笔欠款 > 当前余额 且 欠款 > 0 就算逾期,
+ *   记下 overdueStart 时间戳;不逾期时清掉,下次重新计。
+ *
+ * 同时刷新右上角三个 DOM 元素的显示。
+ */
 function updateRecords() {
     // 当前总负债(两位小数)
     const totalDebt = round2(State.loans.reduce((s, l) => s + calcDebt(l), 0));
@@ -1214,11 +1558,11 @@ function updateRecords() {
     const now = Date.now();
     State.loans.forEach(l => {
         const debt = calcDebt(l);
-        const overdue = debt > State.balance && debt > 0;
+        const overdue = debt > State.balance && debt > 0;  // 欠款大于余额就算逾期
         if (overdue) {
-            if (!l.overdueStart) l.overdueStart = now;
+            if (!l.overdueStart) l.overdueStart = now;  // 第一次逾期,记下起点
             const dur = now - l.overdueStart;
-            if (dur > curMaxOverdueMs) curMaxOverdueMs = dur;
+            if (dur > curMaxOverdueMs) curMaxOverdueMs = dur;  // 取最长逾期
         } else {
             // 不逾期时清掉起点(下次再逾期重新计)
             l.overdueStart = null;
@@ -1229,7 +1573,7 @@ function updateRecords() {
         State.maxOverdueMs = curMaxOverdueMs;
         Storage.set(Storage.KEY_MAX_OVERDUE_MS, State.maxOverdueMs);
     }
-    // 渲染
+    // 渲染到右上角永久记录区
     const elDebt = document.getElementById('recMaxDebt');
     const elCnt = document.getElementById('recLoanCount');
     const elOv = document.getElementById('recMaxOverdue');
@@ -1241,6 +1585,21 @@ function updateRecords() {
 // ============================================
 // 九、刮卡 Canvas 逻辑
 // ============================================
+/**
+ * 给一组刮刮卡初始化刮涂层 + 手势事件 + 格子点击事件
+ *
+ * 这函数干三件事:
+ *   1. 在 canvas 上画银色渐变刮层 + "刮开整条 →"提示文字
+ *   2. 绑定鼠标/触摸事件:按下→移动时用 destination-out 擦除刮层,松开时检查是否过半
+ *   3. 整组刮开后,给 6 个格子绑点击事件:点对加边际分+叮声,点错整组作废
+ *
+ * 刮层过半(>50% 像素被擦)就判定为"已揭示",允许玩家点格子确认。
+ *
+ * @param {HTMLElement} groupEl - 组容器(用来加 revealed/voided class)
+ * @param {HTMLCanvasElement} canvas - 刮涂层 canvas
+ * @param {HTMLElement} cellsEl - 6 个格子的父容器
+ * @param {number} groupIdx - 在 State.groups 数组里的下标
+ */
 function initGroupScratch(groupEl, canvas, cellsEl, groupIdx) {
     const ctx = canvas.getContext('2d');
     const W = canvas.width, H = canvas.height;
@@ -1257,37 +1616,44 @@ function initGroupScratch(groupEl, canvas, cellsEl, groupIdx) {
     ctx.textAlign = 'center';
     ctx.fillText('刮开整条 →', W/2, H/2 + 6);
 
-    let isDown = false;
-    let lastPos = null;
+    let isDown = false;      // 当前是否正在按下刮
+    let lastPos = null;       // 上一帧的坐标(用来画连续线段)
 
+    // 把鼠标/触摸事件坐标转成 canvas 内部坐标
+    // 注意:canvas 显示尺寸(CSS)可能 ≠ 内部分辨率(280×48),需按比例缩放坐标
     const getPos = (e) => {
         const rect = canvas.getBoundingClientRect();
-        const t = e.touches ? e.touches[0] : e;
-        return { x: t.clientX - rect.left, y: t.clientY - rect.top };
+        const t = e.touches ? e.touches[0] : e;  // 触摸事件取第一个手指
+        const scaleX = canvas.width / rect.width;   // 显示→内部 横向缩放比
+        const scaleY = canvas.height / rect.height;  // 显示→内部 纵向缩放比
+        return { x: (t.clientX - rect.left) * scaleX, y: (t.clientY - rect.top) * scaleY };
     };
 
+    // 实际"刮"的动作:用 destination-out 合成模式擦除刮层像素
     const scratch = (e) => {
         if (!isDown) return;
         e.preventDefault();
         const p = getPos(e);
-        ctx.globalCompositeOperation = 'destination-out';
+        ctx.globalCompositeOperation = 'destination-out';  // 擦除模式:新画的会"挖掉"已有内容
         ctx.lineWidth = 26;  // 粗一点,方便整条刮除
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         ctx.beginPath();
         if (lastPos) { ctx.moveTo(lastPos.x, lastPos.y); ctx.lineTo(p.x, p.y); ctx.stroke(); }
-        else { ctx.arc(p.x, p.y, 13, 0, Math.PI*2); ctx.fill(); }
+        else { ctx.arc(p.x, p.y, 13, 0, Math.PI*2); ctx.fill(); }  // 起笔:画个圆点
         lastPos = p;
     };
 
-    let revealChecked = false;
+    let revealChecked = false;  // 是否已经判定过"刮开过半"(只判定一次)
+    // 检查刮层是否已被擦除超过 50%,超过就判定为整组揭示
     const checkReveal = () => {
         if (revealChecked) return;
         const img = ctx.getImageData(0, 0, W, H);
         let cleared = 0;
+        // 每 4 个字节一个像素(RGBA),看 alpha 通道(第 4 字节)<50 就是擦掉了
         for (let i = 3; i < img.data.length; i += 4) { if (img.data[i] < 50) cleared++; }
         const total = W * H;
-        if (cleared / total > 0.5) {
+        if (cleared / total > 0.5) {  // 过半就揭示
             revealChecked = true;
             groupEl.classList.add('revealed');
             // 整组揭示:6格全标记为已揭示,玩家可点击格子确认
@@ -1300,7 +1666,7 @@ function initGroupScratch(groupEl, canvas, cellsEl, groupIdx) {
 
     const onDown = (e) => {
         isDown = true; lastPos = null; revealChecked = false;
-        AudioFX.startScratch();
+        AudioFX.startScratch();  // 开始播刮擦声
         scratch(e);
     };
     const onMove = (e) => { if (isDown) { scratch(e); checkReveal(); } };
@@ -1315,21 +1681,21 @@ function initGroupScratch(groupEl, canvas, cellsEl, groupIdx) {
 
     // 整组揭示后,点击格子确认:点对加边际分+叮声,点错整组作废(已加分不退)
     cellsEl.querySelectorAll('.cell').forEach(cell => {
-        const pos = parseInt(cell.dataset.pos);
+        const pos = parseInt(cell.dataset.pos);  // 该格在 6 格里的位置(0~5)
         cell.addEventListener('click', () => {
             const g = State.groups[groupIdx];
-            if (!groupEl.classList.contains('revealed')) return; // 未刮开
-            if (g.voided) return;                                 // 已作废
-            if (g.confirmed[pos]) return;                         // 已确认该格
-            if (g.clickedWrong && g.clickedWrong[pos]) return;   // 已点错过该格
-            // 点对:加边际分(新档位-旧档位)
+            if (!groupEl.classList.contains('revealed')) return; // 未刮开,不能点
+            if (g.voided) return;                                 // 这组已作废,不能再点
+            if (g.confirmed[pos]) return;                         // 这格已经确认对了
+            if (g.clickedWrong && g.clickedWrong[pos]) return;   // 这格已经点错过
+            // 点对:加边际分(新档位总分 - 旧档位总分,只加增量)
             if (g.cells[pos] === State.luckyCode[pos]) {
-                const oldPrize = confirmedCountToPrize(g.confirmedCount);
+                const oldPrize = confirmedCountToPrize(g.confirmedCount);  // 加分前的档位
                 g.confirmed[pos] = true;
                 g.confirmedCount++;
-                const newPrize = confirmedCountToPrize(g.confirmedCount);
-                const marginal = round2(PRIZE_TOTAL[newPrize] - PRIZE_TOTAL[oldPrize]);
-                g.addedToBalance = round2((g.addedToBalance || 0) + marginal);
+                const newPrize = confirmedCountToPrize(g.confirmedCount);  // 加分后的档位
+                const marginal = round2(PRIZE_TOTAL[newPrize] - PRIZE_TOTAL[oldPrize]);  // 边际分=新档位-旧档位
+                g.addedToBalance = round2((g.addedToBalance || 0) + marginal);  // 记录本组已加的总分(作废时要扣回)
                 if (marginal > 0) {
                     State.balance = round2(State.balance + marginal);
                     Storage.set(Storage.KEY_BALANCE, State.balance);
@@ -1344,12 +1710,19 @@ function initGroupScratch(groupEl, canvas, cellsEl, groupIdx) {
                     triggerPrizeFX(newPrize, groupIdx);
                 }
             } else {
-                // 点错:整组作废,已加的分不退,后续禁点击
-                g.voided = true;
+                // 点错:整组作废,扣回该组已加的所有积分(允许余额变负)
+                const refund = g.addedToBalance || 0;  // 这组已经加过多少分,要全部退回
+                if (refund > 0) {
+                    State.balance = round2(State.balance - refund);
+                    Storage.set(Storage.KEY_BALANCE, State.balance);
+                    g.addedToBalance = 0;
+                    showFloatPlus('-' + fmt2(refund), true);
+                }
+                g.voided = true;  // 标记整组作废
                 g.clickedWrong = g.clickedWrong || new Array(6).fill(false);
-                g.clickedWrong[pos] = true;
+                g.clickedWrong[pos] = true;  // 记录哪格点错了
                 cell.classList.add('wrong-clicked');
-                groupEl.classList.add('voided');
+                groupEl.classList.add('voided');  // 整组视觉变灰
                 AudioFX.playWrong();
                 updateGroupDisplay(groupIdx);
                 updateBalanceUI();
@@ -1361,8 +1734,19 @@ function initGroupScratch(groupEl, canvas, cellsEl, groupIdx) {
 // ============================================
 // 十、特效系统
 // ============================================
+/**
+ * FX - 视觉特效合集(全用 Web Animations API,不依赖任何动画库)
+ *
+ * 包含:彩纸粒子、全屏闪光、屏幕晃动、卡片弹跳、emoji 放大动画、结果文字。
+ * triggerPrizeFX 会根据奖项档位组合调用这些方法。
+ */
 const FX = {
-    // 彩纸粒子
+    /**
+     * 彩纸粒子:从顶部随机位置落下,带旋转和横向漂移
+     * @param {number} count - 粒子数量
+     * @param {string[]} colors - 颜色池,每个粒子随机选一个
+     * @param {boolean} [big=false] - 是否用大尺寸(大奖用)
+     */
     confetti(count, colors, big=false) {
         for (let i = 0; i < count; i++) {
             const p = document.createElement('div');
@@ -1377,7 +1761,7 @@ const FX = {
             p.style.transform = 'rotate(' + rand(360) + 'deg)';
             document.body.appendChild(p);
             const duration = 1500 + rand(1000);
-            const drift = (Math.random()-0.5) * 200;
+            const drift = (Math.random()-0.5) * 200;  // 横向漂移距离
             const rotEnd = rand(720);
             p.animate([
                 { transform: p.style.transform + ' translateY(0)', opacity: 1 },
@@ -1385,18 +1769,21 @@ const FX = {
             ], { duration, easing: 'cubic-bezier(.2,.6,.4,1)' }).onfinish = () => p.remove();
         }
     },
-    // 全屏闪光
+    /** 全屏闪光:opacity 0→0.9→0,2.5s(一等奖用) */
     flash() {
         const f = document.getElementById('flash');
         f.animate([{ opacity: 0 }, { opacity: 0.9 }, { opacity: 0 }], { duration: 2500 }).onfinish = () => { f.style.opacity = 0; };
     },
-    // 屏幕晃动
+    /** 屏幕晃动:加 shake-screen class,500ms 后移除(二等奖用) */
     shake() {
         const app = document.getElementById('app');
         app.classList.add('shake-screen');
         setTimeout(() => app.classList.remove('shake-screen'), 500);
     },
-    // 卡片弹跳(对某组)
+    /**
+     * 卡片弹跳:scale 1→1.15→1,600ms(某组中大奖时用)
+     * @param {number} groupIdx - 组下标
+     */
     bounce(groupIdx) {
         const groups = document.querySelectorAll('.group');
         if (groups[groupIdx]) {
@@ -1405,7 +1792,7 @@ const FX = {
             ], { duration: 600, easing: 'ease-out' });
         }
     },
-    // emoji动画(谢谢参与)
+    /** emoji 放大动画:😅 从 0→2.5 倍→0,1.5s(谢谢参与用) */
     emojiAnim() {
         const el = document.createElement('div');
         el.className = 'emoji-anim';
@@ -1418,7 +1805,11 @@ const FX = {
             { transform: 'translate(-50%,-50%) scale(0)', opacity: 0 }
         ], { duration: 1500 }).onfinish = () => el.remove();
     },
-    // 结果文字
+    /**
+     * 结果文字:顶部居中显示奖项名,一段时间后消失
+     * @param {string} text - 要显示的文字
+     * @param {number} [duration=2000] - 显示时长(毫秒)
+     */
     resultText(text, duration=2000) {
         const el = document.getElementById('resultText');
         el.textContent = text;
@@ -1427,7 +1818,15 @@ const FX = {
     }
 };
 
-// 触发某组奖项特效
+/**
+ * 触发某组达到新奖项档位时的特效(音效 + 视觉)
+ *
+ * 注意:这里只放特效,不在此时加分。加分是在玩家点对格子时,
+ * 由 click 处理器算边际分并加到余额。这里只是"档位提升"的庆祝动画。
+ *
+ * @param {string} prize - 奖项 key('first'/'second'/'third'/'consolation'/'none')
+ * @param {number} groupIdx - 组下标(用于更新组头 + bounce)
+ */
 function triggerPrizeFX(prize, groupIdx) {
     // 更新组头显示奖项
     const groups = document.querySelectorAll('.group');
@@ -1439,31 +1838,35 @@ function triggerPrizeFX(prize, groupIdx) {
         }
     }
     // 只显示奖项特效,不在此加分(加分在玩家点击确认正确格时进行)
-    if (prize === 'first') {
+    if (prize === 'first') {  // 一等奖:最豪华
         AudioFX.playBig(); AudioFX.playFirework();
         FX.confetti(80, ['#ffd700', '#ff4444', '#ff8800', '#fff'], true);
         FX.flash();
         FX.bounce(groupIdx);
         FX.resultText(PRIZE_NAME.first, 2500);
-    } else if (prize === 'second') {
+    } else if (prize === 'second') {  // 二等奖:大特效
         AudioFX.playBig();
         FX.confetti(50, ['#ffd700', '#ff4444', '#ff8800'], true);
         FX.shake();
         FX.resultText(PRIZE_NAME.second, 2000);
-    } else if (prize === 'third') {
+    } else if (prize === 'third') {  // 三等奖:小特效
         AudioFX.playSmall();
         FX.confetti(30, ['#ffd700', '#ff6b6b', '#6bcf7f', '#4a90e2', '#fff']);
         FX.resultText(PRIZE_NAME.third, 1500);
-    } else if (prize === 'consolation') {
+    } else if (prize === 'consolation') {  // 安慰奖
         AudioFX.playSmall();
         FX.resultText(PRIZE_NAME.consolation, 1500);
-    } else {
+    } else {  // 谢谢参与
         AudioFX.playThanks();
         FX.emojiAnim();
     }
 }
 
-// 浮动加分提示
+/**
+ * 浮动加分提示:在屏幕上方随机位置弹出 "+X" 或 "-X",1s 后消失
+ * @param {string} text - 显示的文字(如 "+10" 或 "-50")
+ * @param {boolean} [isRed=false] - 是否用红色(扣分/还款用红,加分用默认色)
+ */
 function showFloatPlus(text, isRed=false) {
     const el = document.createElement('div');
     el.className = 'float-plus' + (isRed ? ' red' : '');
@@ -1477,6 +1880,13 @@ function showFloatPlus(text, isRed=false) {
 // ============================================
 // 十一、弹窗
 // ============================================
+/**
+ * 通用弹窗:显示一段文字 + 可选的"确定/取消"按钮
+ * 不传 onYes/onNo 时只显示一个"关闭"按钮(纯提示用)。
+ * @param {string} text - 弹窗正文
+ * @param {Function} [onYes=null] - 点"确定"的回调(不传就不显示该按钮)
+ * @param {Function} [onNo=null] - 点"取消"的回调
+ */
 function showModal(text, onYes=null, onNo=null) {
     const modal = document.getElementById('modal');
     document.getElementById('modalText').textContent = text;
@@ -1492,7 +1902,13 @@ function showModal(text, onYes=null, onNo=null) {
     modal.classList.add('show');
 }
 
-// 金额选择弹窗
+/**
+ * 金额选择弹窗:显示标题 + 一排"借 X"按钮(用于借款时选金额)
+ * @param {string} title - 弹窗标题(可含 HTML)
+ * @param {number[]} amounts - 可选金额数组(会自动去重)
+ * @param {Function} onConfirm - 选定金额后的回调,参数是选中的金额
+ * @param {string} [pitchLine=null] - 可选的广告语(斜体橙色显示在标题下方)
+ */
 function showAmountPrompt(title, amounts, onConfirm, pitchLine=null) {
     const modal = document.getElementById('modal');
     const box = modal.querySelector('.modal-box');
@@ -1517,14 +1933,19 @@ function showAmountPrompt(title, amounts, onConfirm, pitchLine=null) {
 // ============================================
 // 十二、贷款面板渲染(按 kind 拆分,带 tab 切换)
 // ============================================
-let currentLoanKind = 'low';
+let currentLoanKind = 'low';  // 当前显示的贷款 tab:'low' 低利贷 / 'high' 闪电贷
 
+/**
+ * 打开贷款面板(默认显示低利贷 tab)
+ * @param {string} [kind='low'] - 'low' 低利贷 / 'high' 闪电贷
+ */
 function openLoanPanel(kind) {
     currentLoanKind = kind || 'low';
     document.getElementById('loanPanel').classList.add('show');
     renderLoanPanel();
 }
 
+/** 根据当前 tab 重新渲染贷款面板内容(低利贷/闪电贷) */
 function renderLoanPanel() {
     const content = document.getElementById('loanContent');
     if (currentLoanKind === 'low') {
@@ -1536,7 +1957,10 @@ function renderLoanPanel() {
     }
 }
 
-// 渲染低利贷页
+/**
+ * 渲染低利贷面板 HTML(借入卡片 + 已有低利贷列表,含快捷按钮 + 自定义输入框)
+ * 返回 HTML 字符串,由 renderLoanPanel 插入。
+ */
 function renderLowLoanPanel() {
     const lowUnlocked = State.balance >= 1000;
     const lowMax = lowUnlocked ? round2(Math.min(300, State.balance * 1.5)) : 0;
@@ -1581,7 +2005,10 @@ function renderLowLoanPanel() {
     return html;
 }
 
-// 渲染闪电贷页
+/**
+ * 渲染闪电贷面板 HTML(借入新公司入口 + 已有公司列表,每家独立额度)
+ * 返回 HTML 字符串,由 renderLoanPanel 插入。
+ */
 function renderHighLoanPanel() {
     const highMax = calcHighLoanAmount(State.balance);
     let html = '';
@@ -1648,7 +2075,13 @@ function renderHighLoanPanel() {
     return html;
 }
 
-// 从输入框读取并执行自定义借入(允许两位小数)
+/**
+ * 从输入框读取金额并执行自定义借入(允许两位小数)
+ * @param {string} kind - 'low'/'high'
+ * @param {number} companyNo - 公司编号(低利贷传 0)
+ * @param {string} inputId - 输入框 DOM id
+ * @param {number} maxAmt - 可借额度上限
+ */
 function customBorrowFromInput(kind, companyNo, inputId, maxAmt) {
     const el = document.getElementById(inputId);
     if (!el) return;
@@ -1659,7 +2092,12 @@ function customBorrowFromInput(kind, companyNo, inputId, maxAmt) {
     if (document.getElementById('loanPanel').classList.contains('show')) renderLoanPanel();
 }
 
-// 从输入框读取并执行"新公司借入"(随机分配公司名,允许两位小数)
+/**
+ * 从输入框读取金额并执行"新公司借入"(随机分配公司名,允许两位小数)
+ * borrowHigh 内部会自增 companyNo 并分配随机公司名。
+ * @param {string} inputId - 输入框 DOM id
+ * @param {number} maxAmt - 可借额度上限
+ */
 function customBorrowHighNewFromInput(inputId, maxAmt) {
     const el = document.getElementById(inputId);
     if (!el) return;
@@ -1669,7 +2107,12 @@ function customBorrowHighNewFromInput(inputId, maxAmt) {
     borrowHigh(v); // borrowHigh 内部会自增 companyNo 并分配随机公司名
 }
 
-// 从输入框读取并执行自定义还款(单笔借据,允许两位小数)
+/**
+ * 从输入框读取金额并执行自定义还款(单笔借据,允许两位小数)
+ * @param {number} loanIdx - 借据下标
+ * @param {string} inputId - 输入框 DOM id
+ * @param {number} debt - 当前欠款(用于 input max 属性)
+ */
 function customRepayFromInput(loanIdx, inputId, debt) {
     const el = document.getElementById(inputId);
     if (!el) return;
@@ -1682,7 +2125,10 @@ function customRepayFromInput(loanIdx, inputId, debt) {
 // ============================================
 // 十二又二分之一、催债通知 & 借款引导
 // ============================================
-// 引导借高利贷弹窗(开局/再玩时余额不足直接弹)
+/**
+ * 引导借高利贷弹窗(开局/再玩时余额不足 10 分直接弹)
+ * 点"确定"打开闪电贷 tab,点"取消"啥也不做。
+ */
 function showHighLoanGuide() {
     const highMax = calcHighLoanAmount(State.balance);
     showModal('积分不足,继续游玩?<br>🔥 闪电贷可借额度: ' + fmt2(highMax),
@@ -1692,12 +2138,22 @@ function showHighLoanGuide() {
         () => {});
 }
 
-// 催债通知模块:逾期时每30分钟浏览器通知 + 界内提示
+/**
+ * Notify - 催债通知模块(逾期时骚扰玩家)
+ *
+ * 触发条件:有任意一笔欠款 > 当前余额(就算逾期)。
+ * 频率:每 30 分钟检查一次 + 启动 5 秒后查一次。
+ * 通知方式:
+ *   1. 浏览器 Web Notification(需玩家授权,未授权就跳过)
+ *   2. 界内飘字催债(无论是否授权都显示)
+ */
 const Notify = {
-    permission: 'default',
-    intervalId: null,
+    permission: 'default',   // 通知授权状态:'default'/'granted'/'denied'
+    intervalId: null,        // 定时器 ID(每 30 分钟检查一次)
+
+    /** 初始化:请求通知授权 + 启动定时检查 */
     init() {
-        if (!('Notification' in window)) return;
+        if (!('Notification' in window)) return;  // 浏览器不支持通知就跳过
         this.permission = Notification.permission;
         if (this.permission === 'default') {
             try { Notification.requestPermission().then(p => { this.permission = p; }); } catch(e) {}
@@ -1707,6 +2163,8 @@ const Notify = {
         // 启动5秒后检查一次
         setTimeout(() => this.check(), 5000);
     },
+
+    /** 检查是否有逾期贷款,有的话发通知 + 界内飘字 */
     check() {
         if (!hasOverdue()) return;
         // 找第一笔逾期贷款
@@ -1736,12 +2194,26 @@ const Notify = {
 // ============================================
 // 十三、新一局
 // ============================================
+/**
+ * 开始新一局刮刮卡(生成 6 组 + 新幸运号)
+ *
+ * 流程:
+ *   1. 检查今日免费首抽:当天第一次进游戏送一局免费(不扣 10 分)
+ *   2. 免费用过:余额 < 10 就弹"借高利贷"引导,够 10 就扣 10 分
+ *   3. 随机生成 6 位幸运号(每局都换)
+ *   4. rollAllPrizes 抽出 6 组的预设奖项(受有钱变衰系数影响)
+ *   5. buildCells 根据奖项构造每组牌面
+ *   6. 渲染 + 播 BGM(只在成功生成新局后播,余额不足弹引导时不播)
+ *
+ * @param {boolean} [useFreeCheck=true] - 是否检查今日免费首抽
+ * @returns {boolean} true=新局已生成(可播 BGM),false=未生成(余额不足)
+ */
 function newRound(useFreeCheck=true) {
     // 检查今日免费
     let isFree = false;
     if (useFreeCheck && State.freeDate === todayStr() && !State.freeUsed) {
         isFree = true;
-        State.freeUsed = true;
+        State.freeUsed = true;  // 标记今天的免费已用
         Storage.set(Storage.KEY_FREE_USED, true);
         Storage.set(Storage.KEY_FREE_DATE, State.freeDate);
     } else {
@@ -1750,27 +2222,27 @@ function newRound(useFreeCheck=true) {
             showHighLoanGuide();
             return false; // 新局未实际生成
         }
-        State.balance = round2(State.balance - 10);
+        State.balance = round2(State.balance - 10);  // 扣 10 分入场费
         Storage.set(Storage.KEY_BALANCE, State.balance);
     }
-    // 生成新幸运码
+    // 生成新幸运码(6 位 0~9 随机数,每局都换)
     State.luckyCode = Array.from({length: 6}, () => rand(10));
-    // 全局抽奖
+    // 全局抽奖:一次抽出 6 组的预设奖项(包含一等奖必中、二等奖最多 1 个等规则)
     const prizes = rollAllPrizes();
     // 构造6组(prize 仅用于构造牌面控制概率,最终结算按玩家确认数)
     State.groups = prizes.map(prize => {
         const built = buildCells(prize, State.luckyCode);
         return {
-            prize,
-            cells: built.cells,
-            correctCount: built.correctCount,
-            revealed: new Array(6).fill(false),
-            confirmed: new Array(6).fill(false),
-            confirmedCount: 0,
-            voided: false,
-            clickedWrong: new Array(6).fill(false),
-            addedToBalance: 0,
-            fxB_triggered: false
+            prize,                          // 预设奖项(只影响牌面,不影响最终结算)
+            cells: built.cells,             // 6 格数字(0~9)
+            correctCount: built.correctCount, // 理论正确数(调试用)
+            revealed: new Array(6).fill(false),  // 6 格是否已刮开
+            confirmed: new Array(6).fill(false), // 6 格是否已点确认对了
+            confirmedCount: 0,              // 已点对几格(决定实际奖项)
+            voided: false,                  // 是否因点错整组作废
+            clickedWrong: new Array(6).fill(false), // 哪些格点错过
+            addedToBalance: 0,              // 本组已加积分(作废时要扣回)
+            fxB_triggered: false            // 大奖特效是否已触发(避免重复)
         };
     });
     // 重置合计
@@ -1790,12 +2262,70 @@ function newRound(useFreeCheck=true) {
 // 点击"再来一局":已确认的加分早已入账,这里只重置新一局;新局实际生成后才播放"好运来"
 document.getElementById('replayBtn').addEventListener('click', () => {
     const ok = newRound(true);
-    if (ok) BGM.play();
+    if (ok) BGM.play();  // 只在成功生成新局时播 BGM(余额不足弹引导时不播)
+    fitViewport();  // 新局内容高度可能变化,重新适配视口
 });
+
+/**
+ * 一键刮:自动刮开当前局所有未刮开的格子(扣 3 积分)
+ *
+ * 规则:
+ *   - 每次扣 3 积分(每日免费首抽不适用,照常扣费)
+ *   - 余额 < 3 或全部已刮开时按钮变灰不可用
+ *   - 只刮开格子,不替玩家确认正确格子(点对/点错规则不变)
+ */
+function scratchAll() {
+    if (State.balance < 3) { showModal('余额不足3积分,无法一键刮!'); return; }
+    const hasUnrevealed = State.groups.some(g => !g.revealed[0]);
+    if (!hasUnrevealed) return;
+    State.balance = round2(State.balance - 3);
+    Storage.set(Storage.KEY_BALANCE, State.balance);
+    const groups = document.querySelectorAll('.group');
+    State.groups.forEach((g, idx) => {
+        if (g.revealed[0]) return;  // 已刮开,跳过
+        const groupEl = groups[idx];
+        if (groupEl) {
+            const canvas = groupEl.querySelector('.group-scratch-canvas');
+            if (canvas) {
+                const ctx = canvas.getContext('2d');
+                ctx.clearRect(0, 0, canvas.width, canvas.height);  // 清空刮层
+            }
+            groupEl.classList.add('revealed');  // CSS 隐藏 canvas,显示格子
+        }
+        for (let i = 0; i < 6; i++) g.revealed[i] = true;  // 标记 6 格已揭示
+    });
+    updateProgress();
+    State.groups.forEach((_, idx) => updateGroupDisplay(idx));
+    refreshAll();
+    showFloatPlus('-3', true);
+}
+
+/** 更新一键刮按钮状态:余额<3 或全部已刮开时变灰 */
+function updateScratchAllBtn() {
+    const btn = document.getElementById('scratchAllBtn');
+    if (!btn) return;
+    const hasUnrevealed = State.groups.some(g => !g.revealed[0]);
+    btn.disabled = !hasUnrevealed || State.balance < 3;
+}
+
+document.getElementById('scratchAllBtn').addEventListener('click', scratchAll);
 
 // ============================================
 // 十四、初始化
 // ============================================
+/**
+ * 游戏初始化:页面加载完成后调用一次
+ *
+ * 流程:
+ *   1. 从 localStorage 读取所有持久化数据(余额、贷款、记录等)
+ *   2. 检测 localStorage 是否可用(file:// 协议下可能受限,弹窗提示用 http(s) 打开)
+ *   3. 跨天重置今日免费首抽
+ *   4. 绑定贷款按钮、面板关闭事件
+ *   5. 启动催债通知定时器
+ *   6. 开始第一局 + 刷新全部 UI
+ *
+ * 离线利息不用特殊处理:calcDebt 内部用 lastAccrueAt + 当前时间自动算。
+ */
 function init() {
     // 加载存储
     State.balance = Storage.get(Storage.KEY_BALANCE, 0);
@@ -1815,10 +2345,10 @@ function init() {
         }, 500);
     }
     // 计算离线利息(按时间差,无需特殊处理,calcDebt自动算)
-    // 今日免费日期更新
+    // 今日免费日期更新(跨天重置)
     if (State.freeDate !== todayStr()) {
         State.freeDate = todayStr();
-        State.freeUsed = false;
+        State.freeUsed = false;  // 新的一天,免费首抽重置
         Storage.set(Storage.KEY_FREE_DATE, State.freeDate);
         Storage.set(Storage.KEY_FREE_USED, false);
     }
@@ -1848,11 +2378,13 @@ window.openLoanPanel = openLoanPanel;
 // ============================================
 // 自定义背景音乐导入
 // ============================================
+/** 打开音乐导入弹窗(闪贷风格:全屏遮罩 + 紫色渐变卡片 + 金边) */
 function openMusicPanel() {
     document.getElementById('musicPanel').classList.add('show');
     refreshMusicFileName();
 }
 
+/** 刷新音乐文件名显示(已导入显示文件名,未导入显示"未导入") */
 function refreshMusicFileName() {
     const el = document.getElementById('musicFileName');
     if (!el) return;
@@ -1865,6 +2397,7 @@ function refreshMusicFileName() {
     }
 }
 
+/** 清除当前导入的音乐 + 清空 file input(允许再次选同一文件) */
 function clearMusic() {
     BGM.clear();
     refreshMusicFileName();
@@ -1873,11 +2406,11 @@ function clearMusic() {
     if (inp) inp.value = '';
 }
 
-// 监听文件选择
+// 监听文件选择:校验音频类型 → BGM.loadFromFile → 刷新文件名显示
 document.getElementById('importMusicInput').addEventListener('change', (e) => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
-    // 简单校验类型
+    // 简单校验类型(MIME 或扩展名任一匹配即可)
     if (!file.type.startsWith('audio/') && !/\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(file.name)) {
         showModal('请选择音频文件(mp3/wav/ogg 等)');
         return;
@@ -1891,7 +2424,7 @@ document.getElementById('importMusicInput').addEventListener('change', (e) => {
     }
 });
 
-// 点击遮罩关闭弹窗
+// 点击遮罩关闭弹窗(点卡片外区域关闭)
 document.getElementById('musicPanel').addEventListener('click', (e) => {
     if (e.target.id === 'musicPanel') e.target.classList.remove('show');
 });
@@ -1901,7 +2434,36 @@ window.clearMusic = clearMusic;
 window.refreshMusicFileName = refreshMusicFileName;
 window.BGM = BGM;
 
+/**
+ * 电脑版自动缩放:内容超出视口时整体缩小,确保底部"再来一局"按钮可见
+ *
+ * 逻辑:先 zoom=1 测量自然高度 → 如果 0.9 倍仍超出视口,按比例算出所需缩放值
+ *   最低不低于 0.5(避免太小看不清);能放下就用 0.9(默认舒适值)
+ * 手机版 2列布局由 CSS @media 处理,这里只管缩放,两者互不干扰
+ */
+function fitViewport() {
+    const vh = window.innerHeight;
+    document.body.style.zoom = '1';
+    const naturalH = document.body.scrollHeight;
+    if (naturalH * 0.9 > vh) {
+        // 0.9 倍仍放不下,按视口高度反算缩放值
+        let scale = vh / naturalH;
+        scale = Math.max(0.5, scale);  // 不低于 50%
+        document.body.style.zoom = scale;
+    } else {
+        document.body.style.zoom = '0.9';  // 放得下用默认 0.9
+    }
+}
+
+// resize 时防抖,避免频繁重算
+let _fitTimer = null;
+window.addEventListener('resize', () => {
+    clearTimeout(_fitTimer);
+    _fitTimer = setTimeout(fitViewport, 150);
+});
+
 init();
+fitViewport();
 </script>
 </body>
 </html>
