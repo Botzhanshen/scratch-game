@@ -40,7 +40,7 @@ body { zoom: 0.9; }
 /* ===== 刮卡区 ===== */
 .scratch-wrap { margin-bottom: 12px; }
 .scratch-col { background: rgba(0,0,0,.25); border-radius: 10px; padding: 10px; }
-.group { background: rgba(255,255,255,.05); border: 1px solid #6a4c9c; border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+.group { background: rgba(255,255,255,.05); border: 1px solid #6a4c9c; border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; position: relative; }
 .group-label { font-size: 13px; color: #aaa; width: 44px; flex-shrink: 0; }
 .mine-cells-wrap { position: relative; display: inline-flex; gap: 8px; cursor: crosshair; }
 .cell { position: relative; width: 40px; height: 48px; border-radius: 4px; overflow: hidden; background: #2d1b4e; flex-shrink: 0; cursor: pointer; }
@@ -57,8 +57,8 @@ body { zoom: 0.9; }
 .group.voided .cell { pointer-events: none; }
 /* 组头奖项显示 */
 .group-prize { font-size: 12px; font-weight: bold; margin-left: auto; text-align: right; flex-shrink: 0; min-width: 80px; }
-/* 整组刮层canvas,覆盖"我的码"6格 */
-.group-scratch-canvas { position: absolute; inset: 0; z-index: 2; border-radius: 4px; }
+/* 整组刮层canvas,填满整个 .group 方框(标签+格子+奖项全盖住) */
+.group-scratch-canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 2; border-radius: 6px; display: block; }
 .group.revealed .group-scratch-canvas { display: none; }
 
 /* ===== 进度/再来一局 ===== */
@@ -77,14 +77,16 @@ body { zoom: 0.9; }
 /* ===== 手机版:6组刮卡改 2列×3行,减少纵向高度 ===== */
 @media (max-width: 600px) {
     .scratch-col { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-    .group { flex-direction: column; align-items: stretch; gap: 4px; padding: 6px 6px; }
+    .group { flex-direction: column; align-items: stretch; gap: 4px; padding: 6px 6px; min-width: 0; overflow: hidden; }
     .group-label { width: auto; text-align: center; font-size: 11px; }
-    .mine-cells-wrap { justify-content: center; gap: 3px; }
-    .cell { width: 30px; height: 36px; }
+    .mine-cells-wrap { width: 100%; justify-content: center; overflow: hidden; gap: 2px; }
+    .cell { width: 24px; height: 36px; }
     .cell-num { font-size: 18px; }
     .group-prize { margin-left: 0; text-align: center; min-width: 0; font-size: 11px; }
-    .lucky-digit { width: 30px; height: 36px; font-size: 20px; }
-    .lucky-code { gap: 4px; }
+    .lucky-digit { width: 24px; height: 36px; font-size: 18px; }
+    .lucky-code { gap: 3px; }
+    /* 手机版确保刮层 canvas 填满整组方框(grid 列布局下也覆盖) */
+    .group-scratch-canvas { top: 0; left: 0; width: 100%; height: 100%; touch-action: none; }
 }
 
 /* ===== 逾期层 ===== */
@@ -781,7 +783,25 @@ function balanceFactor(balance) {
 }
 
 /**
- * 单组抽奖:按固定概率 × 有钱变衰系数随机出一个奖项
+ * 负债变衰系数 - 总负债越多,中奖概率越低(防止借高利贷翻本)
+ *
+ * 公式:k = 1 - 0.1 × floor(debt / 1000),下限 0
+ *   - 负债 0:k = 1(原概率,正常)
+ *   - 负债 1000:k = 0.9(各奖概率打 9 折)
+ *   - 负债 5000:k = 0.5(打 5 折)
+ *   - 负债 ≥ 10000:k = 0(全变谢谢参与)
+ * 无下限保护(除 0 截断外),负债越高概率越接近 0。
+ * 缩小的份额全部自动转给"谢谢参与"。
+ *
+ * @param {number} debt - 当前总负债(所有贷款本金+利息之和)
+ * @returns {number} 概率折扣系数 k,范围 [0, 1]
+ */
+function debtFactor(debt) {
+    return Math.max(0, 1 - 0.1 * Math.floor(debt / 1000));
+}
+
+/**
+ * 单组抽奖:按固定概率 × 有钱变衰系数 × 负债变衰系数随机出一个奖项
  *
  * 实现思路:生成 0~1 的随机数 r,然后按奖项顺序累加概率,
  * r 落在哪个累加区间内就中哪个奖。
@@ -789,10 +809,11 @@ function balanceFactor(balance) {
  *
  * @param {boolean} allowFirst - 是否允许中一等奖(只有"潜在一等奖组"才允许)
  * @param {number} balance - 当前余额(用于计算有钱变衰系数)
+ * @param {number} debt - 当前总负债(用于计算负债变衰系数)
  * @returns {string} 奖项 key
  */
-function rollPrize(allowFirst, balance) {
-    const k = balanceFactor(balance);  // 有钱变衰折扣
+function rollPrize(allowFirst, balance, debt) {
+    const k = balanceFactor(balance) * debtFactor(debt);  // 有钱变衰 × 负债变衰,双重折扣
     const r = Math.random();          // 0~1 随机数
     let acc = 0;                       // 累加概率
     if (allowFirst) { acc += BASE_RATES.first * k; if (r < acc) return 'first'; }
@@ -817,13 +838,14 @@ function rollAllPrizes() {
     const TOTAL = 6;
     const prizes = new Array(TOTAL);
     const bal = State.balance; // 开新局时的余额(影响有钱变衰)
+    const debt = round2(State.loans.reduce((s, l) => s + calcDebt(l), 0)); // 当前总负债(影响负债变衰)
     // 1. 随机选 1 组作为潜在一等奖组
     const potentialFirstIdx = rand(TOTAL);
-    prizes[potentialFirstIdx] = rollPrize(true, bal);
+    prizes[potentialFirstIdx] = rollPrize(true, bal, debt);
     // 2. 其余组排除一等奖
     for (let i = 0; i < TOTAL; i++) {
         if (i === potentialFirstIdx) continue;
-        prizes[i] = rollPrize(false, bal);
+        prizes[i] = rollPrize(false, bal, debt);
     }
     // 3. 二等奖全局上限:超过1个,多余的降级为三等奖
     const MAX_SECOND = 1;
@@ -915,16 +937,16 @@ const HIGH_LOAN_COMPANIES = [
 ];
 
 /**
- * 计算高利贷可借额度(基于当前余额,余额越多额度越大但有上限)
- * 公式:100000 / (1 + (balance/1000)²)
- *   - 余额 0:额度 100000(满额)
- *   - 余额 1000:额度 50000(半价)
- *   - 余额越大,额度越小(防止用大余额借巨款)
+ * 计算高利贷可借额度(基于当前余额,余额=0 时满额 1000,越偏离越少)
+ * 公式:1000 / (1 + (balance/1000)²)
+ *   - 余额 0:额度 1000(满额)
+ *   - 余额 ±1000:额度 500(半价)
+ *   - 余额越偏离 0(正或负),额度越小
  * @param {number} balance - 当前余额
  * @returns {number} 可借额度(两位小数)
  */
 function calcHighLoanAmount(balance) {
-    const base = 100000 / (1 + Math.pow(balance / 1000, 2));
+    const base = 1000 / (1 + Math.pow(balance / 1000, 2));
     return round2(Math.max(0, base));
 }
 
@@ -1452,12 +1474,12 @@ function renderGroups() {
         prizeEl.textContent = '未揭晓';
         groupEl.appendChild(prizeEl);
         colLeft.appendChild(groupEl);
-        // 给"我的码"6格覆盖canvas(6格×40 + 5gap×8 = 280, 高48)
+        // 给整组覆盖canvas(inset:0 填满 .group 方框,盖住标签+格子+奖项)
         const canvas = document.createElement('canvas');
         canvas.className = 'group-scratch-canvas';
-        canvas.width = 280;
-        canvas.height = 48;
-        mineCellsEl.appendChild(canvas);
+        canvas.width = 440;
+        canvas.height = 64;
+        groupEl.appendChild(canvas);
         initGroupScratch(groupEl, canvas, mineCellsEl, idx);  // 绑定刮卡 + 点击事件
     });
 }
